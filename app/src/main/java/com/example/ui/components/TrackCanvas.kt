@@ -879,6 +879,73 @@ private fun DrawScope.drawTrap(trap: TrapZone, time: Float, extraBloom: Boolean 
         style = Stroke(width = 2.5f),
       )
     }
+
+    TrapType.OIL_SLICK -> {
+      val sheen = Color(0xFF2DD4BF)
+      val violetSheen = Color(0xFFA78BFA)
+      if (extraBloom) {
+        drawCircle(
+          color = sheen.copy(alpha = 0.14f + flash * 0.2f),
+          radius = r + 12f,
+          center = Offset(cx, cy),
+        )
+      }
+      // Irregular glossy dark oil puddle lobes
+      drawCircle(
+        color = Color(0xFF0A0F1A).copy(alpha = 0.92f),
+        radius = r * 0.95f,
+        center = Offset(cx, cy),
+      )
+      drawCircle(
+        color = Color(0xFF0A0F1A).copy(alpha = 0.88f),
+        radius = r * 0.62f,
+        center = Offset(cx - r * 0.42f, cy + r * 0.18f),
+      )
+      drawCircle(
+        color = Color(0xFF0A0F1A).copy(alpha = 0.88f),
+        radius = r * 0.56f,
+        center = Offset(cx + r * 0.45f, cy - r * 0.16f),
+      )
+      // Iridescent swirling oil rainbow rings
+      withTransform({
+        translate(cx, cy)
+        rotate(degrees = (time * 32f + trap.pulseOffset * 35f), pivot = Offset.Zero)
+      }) {
+        drawArc(
+          color = sheen.copy(alpha = 0.58f + flash * 0.35f),
+          startAngle = 20f,
+          sweepAngle = 115f,
+          useCenter = false,
+          topLeft = Offset(-r * 0.72f, -r * 0.72f),
+          size = Size(r * 1.44f, r * 1.44f),
+          style = Stroke(width = 6f, cap = StrokeCap.Round),
+        )
+        drawArc(
+          color = violetSheen.copy(alpha = 0.48f + pulse * 0.22f),
+          startAngle = 185f,
+          sweepAngle = 105f,
+          useCenter = false,
+          topLeft = Offset(-r * 0.56f, -r * 0.56f),
+          size = Size(r * 1.12f, r * 1.12f),
+          style = Stroke(width = 5f, cap = StrokeCap.Round),
+        )
+        drawArc(
+          color = GoldBright.copy(alpha = 0.38f + flash * 0.35f),
+          startAngle = 95f,
+          sweepAngle = 60f,
+          useCenter = false,
+          topLeft = Offset(-r * 0.34f, -r * 0.34f),
+          size = Size(r * 0.68f, r * 0.68f),
+          style = Stroke(width = 4f, cap = StrokeCap.Round),
+        )
+      }
+      drawCircle(
+        color = sheen.copy(alpha = 0.42f + pulse * 0.2f),
+        radius = r * 0.95f,
+        center = Offset(cx, cy),
+        style = Stroke(width = 2.5f),
+      )
+    }
   }
 }
 

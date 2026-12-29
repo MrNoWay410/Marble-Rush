@@ -54,8 +54,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.game.BANKROLL_RESET_COOLDOWN_MS
-import com.example.game.RESET_COIN_HIGH
-import com.example.game.RESET_COIN_LOW
+import com.example.game.RESET_COIN_OPTIONS
+import com.example.ui.theme.ShiftViolet
+import com.example.ui.theme.TurboLime
 import com.example.ui.theme.ArenaElevated
 import com.example.ui.theme.ArenaOutline
 import com.example.ui.theme.ArenaSurface
@@ -110,15 +111,30 @@ fun CoinFlipResetDialog(
   // Determine which face of the spinning 3D coin is currently facing the camera
   val normalizedAngle = abs(rotationY.value % 360f)
   val showingBackFace = normalizedAngle in 90f..270f
+  val halfSpinIndex = ((abs(rotationY.value) + 90f) / 180f).toInt()
   val faceValue = when {
-    awardedCoins == RESET_COIN_LOW && !isFlipping -> RESET_COIN_LOW
-    awardedCoins == RESET_COIN_HIGH && !isFlipping -> RESET_COIN_HIGH
-    showingBackFace -> RESET_COIN_LOW
-    else -> RESET_COIN_HIGH
+    awardedCoins != null && !isFlipping -> awardedCoins!!
+    isFlipping -> RESET_COIN_OPTIONS[halfSpinIndex % RESET_COIN_OPTIONS.size]
+    else -> 750
   }
-  val faceColor = if (faceValue == RESET_COIN_HIGH) GoldBright else ElectricCyan
-  val faceSubColor = if (faceValue == RESET_COIN_HIGH) Color(0xFF9E5A00) else Color(0xFF0E4D78)
-  val faceLabel = if (faceValue == RESET_COIN_HIGH) "HEADS" else "TAILS"
+  val faceColor = when (faceValue) {
+    750 -> TurboLime
+    500 -> GoldBright
+    250 -> ShiftViolet
+    else -> ElectricCyan
+  }
+  val faceSubColor = when (faceValue) {
+    750 -> Color(0xFF3F6212)
+    500 -> Color(0xFF9E5A00)
+    250 -> Color(0xFF4C1D95)
+    else -> Color(0xFF0E4D78)
+  }
+  val faceLabel = when (faceValue) {
+    750 -> "JACKPOT"
+    500 -> "HIGH"
+    250 -> "BONUS"
+    else -> "BASE"
+  }
 
   AlertDialog(
     onDismissRequest = { if (!isFlipping) onDismiss() },
@@ -206,21 +222,28 @@ fun CoinFlipResetDialog(
 
         when {
           awardedCoins != null && !isFlipping -> {
-            val wonHigh = awardedCoins == RESET_COIN_HIGH
+            val wonAmount = awardedCoins!!
+            val bannerColor = when (wonAmount) {
+              750 -> TurboLime
+              500 -> WinEmerald
+              250 -> ShiftViolet
+              else -> ElectricCyan
+            }
             Surface(
-              color = (if (wonHigh) WinEmerald else ElectricCyan).copy(alpha = 0.16f),
-              border = BorderStroke(1.2.dp, (if (wonHigh) WinEmerald else ElectricCyan).copy(alpha = 0.6f)),
+              color = bannerColor.copy(alpha = 0.16f),
+              border = BorderStroke(1.2.dp, bannerColor.copy(alpha = 0.65f)),
               shape = RoundedCornerShape(14.dp),
               modifier = Modifier
                 .fillMaxWidth()
                 .testTag("coin_flip_result_banner"),
             ) {
               Text(
-                text = stringResource(
-                  if (wonHigh) R.string.coin_flip_result_high else R.string.coin_flip_result_low
-                ),
+                text = when (wonAmount) {
+                  750 -> "JACKPOT! Bankroll reset to 750 coins!"
+                  else -> stringResource(R.string.coin_flip_result_fmt, "$wonAmount")
+                },
                 style = MaterialTheme.typography.titleMedium.copy(
-                  color = if (wonHigh) WinEmerald else ElectricCyan,
+                  color = bannerColor,
                   fontWeight = FontWeight.Bold,
                 ),
                 textAlign = TextAlign.Center,
@@ -277,11 +300,42 @@ fun CoinFlipResetDialog(
           }
 
           else -> {
-            Text(
-              text = stringResource(R.string.coin_flip_desc),
-              style = MaterialTheme.typography.bodyMedium.copy(color = TextSecondary),
-              textAlign = TextAlign.Center,
-            )
+            Column(
+              horizontalAlignment = Alignment.CenterHorizontally,
+              verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+              Text(
+                text = stringResource(R.string.coin_flip_desc),
+                style = MaterialTheme.typography.bodyMedium.copy(color = TextSecondary),
+                textAlign = TextAlign.Center,
+              )
+              Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                RESET_COIN_OPTIONS.forEach { amt ->
+                  val chipColor = when (amt) {
+                    750 -> TurboLime
+                    500 -> GoldBright
+                    250 -> ShiftViolet
+                    else -> ElectricCyan
+                  }
+                  Text(
+                    text = "$amt",
+                    style = MaterialTheme.typography.labelMedium.copy(
+                      fontFamily = JetBrainsMonoFamily,
+                      fontWeight = FontWeight.Bold,
+                      color = chipColor,
+                    ),
+                    modifier = Modifier
+                      .clip(RoundedCornerShape(8.dp))
+                      .background(chipColor.copy(alpha = 0.14f))
+                      .border(1.dp, chipColor.copy(alpha = 0.5f), RoundedCornerShape(8.dp))
+                      .padding(horizontal = 9.dp, vertical = 4.dp),
+                  )
+                }
+              }
+            }
           }
         }
       }
@@ -336,11 +390,10 @@ fun CoinFlipResetDialog(
               if (result != null) {
                 isFlipping = true
                 scope.launch {
-                  // Land on 0deg (HEADS / 500) or 180deg (TAILS / 100) after 5 dramatic spins
-                  val targetAngle = if (result == RESET_COIN_HIGH) 1800f else 1980f
+                  // Land cleanly upright (0deg mod 360) after 5 dramatic spins showing all 4 values
                   rotationY.snapTo(0f)
                   rotationY.animateTo(
-                    targetValue = targetAngle,
+                    targetValue = 1800f,
                     animationSpec = tween(durationMillis = 1400, easing = FastOutSlowInEasing),
                   )
                   awardedCoins = result

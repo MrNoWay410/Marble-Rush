@@ -598,6 +598,40 @@ object MarblePhysicsEngine {
                   }
                 }
               }
+
+              TrapType.OIL_SLICK -> {
+                if (dist < trap.radius) {
+                  val slipDir = if (rng.nextBoolean()) 1f else -1f
+                  val slipVx = (m.vx * 0.92f + slipDir * 145f).coerceIn(-620f, 620f)
+                  val slipVy = (m.vy * 0.89f).coerceAtLeast(115f)
+                  marbles[i] = m.copy(
+                    vx = slipVx,
+                    vy = slipVy,
+                    boostTimer = 0f,
+                    stunTimer = max(m.stunTimer, 0.16f),
+                    rollAngle = m.rollAngle + slipDir * 18f,
+                  )
+                  if (trap.cooldownTimer <= 0f) {
+                    trap = trap.copy(triggerFlash = 1f, cooldownTimer = 0.75f)
+                    traps[trIdx] = trap
+                    spawnSparks(
+                      particles,
+                      m.x,
+                      m.y,
+                      (8 * graphicsQuality.particleMultiplier).toInt().coerceAtLeast(4),
+                      Color(0xFF2DD4BF),
+                      rng,
+                      maxParticles = (180 * graphicsQuality.particleMultiplier).toInt(),
+                    )
+                    if (callouts.size < 8) {
+                      callouts += FloatingCallout(nextCalloutId++, "SLIP!", m.x, m.y - 34f, 0.72f, 0.72f, Color(0xFF2DD4BF))
+                    }
+                  } else if (trap.triggerFlash < 0.4f) {
+                    trap = trap.copy(triggerFlash = 0.55f)
+                    traps[trIdx] = trap
+                  }
+                }
+              }
             }
           }
         }

@@ -16,7 +16,8 @@ const val STARTING_COINS = 1000
 const val REFILL_COINS = 500
 const val RESET_COIN_HIGH = 500
 const val RESET_COIN_LOW = 100
-const val BANKROLL_RESET_COOLDOWN_MS = 10L * 60L * 1000L
+val RESET_COIN_OPTIONS = listOf(100, 250, 500, 750)
+const val BANKROLL_RESET_COOLDOWN_MS = 3L * 60L * 1000L
 
 enum class GraphicsQuality(
   val label: String,
@@ -209,6 +210,45 @@ enum class TrapType {
   SLOW_FIELD,
   SNAP_BOUNCE,
   TRACK_SHIFT,
+  OIL_SLICK,
+}
+
+enum class SabotageType(
+  val displayName: String,
+  val shortLabel: String,
+  val cost: Int,
+  val accentColor: Color,
+) {
+  OIL_SLICK(
+    displayName = "Oil Slick",
+    shortLabel = "OIL SLICK",
+    cost = 120,
+    accentColor = Color(0xFF2DD4BF),
+  ),
+  ADD_BOMB(
+    displayName = "Add Bomb",
+    shortLabel = "ADD BOMB",
+    cost = 160,
+    accentColor = Color(0xFFFF5E73),
+  ),
+  BOOST(
+    displayName = "Boost",
+    shortLabel = "BOOST",
+    cost = 220,
+    accentColor = Color(0xFFA3E635),
+  ),
+  TRACK_SWITCH(
+    displayName = "Track Switch",
+    shortLabel = "TRACK SHIFT",
+    cost = 300,
+    accentColor = Color(0xFFA78BFA),
+  ),
+  RANDOM_BALL_SWITCH(
+    displayName = "Ball Switch",
+    shortLabel = "BALL SWAP",
+    cost = 450,
+    accentColor = Color(0xFFFFC857),
+  ),
 }
 
 data class TrapZone(

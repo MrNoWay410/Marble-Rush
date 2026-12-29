@@ -402,17 +402,17 @@ class MarbleRushViewModel(application: Application) : AndroidViewModel(applicati
   }
 
   /**
-   * Flips a fair 50/50 coin to reset the bankroll to either 500 or 100 coins.
-   * Enforces a strict 10-minute persisted cooldown between resets.
-   * Returns the awarded coin amount (500 or 100), or null if still on cooldown.
+   * Flips to reset the bankroll to 100, 250, 500, or 750 coins.
+   * Enforces a strict 3-minute persisted cooldown between resets.
+   * Returns the awarded coin amount, or null if still on cooldown.
    */
   fun performCoinFlipBankrollReset(): Int? {
     val now = System.currentTimeMillis()
     if (remainingResetCooldownMs(now) > 0L) {
       return null
     }
-    val awardedCoins = if (rng.nextBoolean()) RESET_COIN_HIGH else RESET_COIN_LOW
-    if (awardedCoins == RESET_COIN_HIGH) {
+    val awardedCoins = RESET_COIN_OPTIONS[rng.nextInt(RESET_COIN_OPTIONS.size)]
+    if (awardedCoins >= 500) {
       sound.playWinFanfare()
     } else {
       sound.playChipSelect()
@@ -427,10 +427,7 @@ class MarbleRushViewModel(application: Application) : AndroidViewModel(applicati
       persistCurrentState(updated)
       updated
     }
-    showCoinBanner(
-      awardedCoins,
-      if (awardedCoins == RESET_COIN_HIGH) "COIN FLIP: 500!" else "COIN FLIP: 100!",
-    )
+    showCoinBanner(awardedCoins, "COIN FLIP: $awardedCoins!")
     pushCurrentStateToCloud()
     return awardedCoins
   }
@@ -441,6 +438,167 @@ class MarbleRushViewModel(application: Application) : AndroidViewModel(applicati
 
   fun resetBankroll() {
     openCoinFlipResetDialog()
+  }
+
+  /**
+   * Lets players spend coins/winnings during a live solo race to trigger sabotages.
+   * Pricing scales with race impact: Oil Slick (120), Add Bomb (160), Boost (220),
+   * Track Switch (300), and Random Ball Switch (450).
+   */
+  fun triggerSabotage(type: SabotageType) {
+    val state = _uiState.value
+    if (state.phase != RacePhase.RACING) return
+    if (state.gameMode != GameMode.SOLO) return
+    val currentTrack = state.track ?: return
+    if (state.coins < type.cost) return
+
+    val unfinished = state.marbles.filter { !it.finished }
+    if (unfinished.isEmpty()) return
+    val leader = unfinished.maxByOrNull { it.y } ?: return
+    val targetY = (leader.y + 185f).coerceIn(START_LINE_Y + 120f, FINISH_LINE_Y - 120f)
+    val nextCalloutBaseId = (state.callouts.maxOfOrNull { it.id } ?: 0) + 1
+    val remainingCoins = state.coins - type.cost
+
+    when (type) {
+      SabotageType.OIL_SLICK -> {
+        val oilX = leader.x.coerceIn(130f, TRACK_WORLD_WIDTH - 130f)
+        val nextTrapId = (currentTrack.traps.maxOfOrNull { it.id } ?: 0) + 1
+        val slick = TrapZone(
+          id = nextTrapId,
+          x = oilX,
+          y = targetY,
+          radius = 78f,
+          type = TrapType.OIL_SLICK,
+          pulseOffset = rng.nextFloat() * 6.28f,
+          triggerFlash = 0.9f,
+          cooldownTimer = 0f,
+        )
+        sound.playTrackShift()
+        _uiState.update { s ->
+          val updated = s.copy(
+            coins = remainingCoins,
+            track = currentTrack.copy(traps = currentTrack.traps + slick),
+            shockwaves = s.shockwaves + Shockwave(oilX, targetY, 16f, 125f, 0.45f, 0.45f, type.accentColor),
+            callouts = (s.callouts + FloatingCallout(nextCalloutBaseId, "OIL SLICK!", oilX, targetY - 40f, 1.0f, 1.0f, type.accentColor)).takeLast(8),
+            shakeIntensity = maxOf(s.shakeIntensity, 5f),
+          )
+          persistCurrentState(updated)
+          updated
+        }
+      }
+
+      SabotageType.ADD_BOMB -> {
+        val bombX = (leader.x + (rng.nextFloat() - 0.5f) * 80f).coerceIn(120f, TRACK_WORLD_WIDTH - 120f)
+        val bombY = (leader.y + 195f).coerceIn(START_LINE_Y + 120f, FINISH_LINE_Y - 120f)
+        val nextBombId = (currentTrack.bombs.maxOfOrNull { it.id } ?: 0) + 1
+        val bomb = HazardBomb(
+          id = nextBombId,
+          x = bombX,
+          y = bombY,
+          radius = 30f,
+          armed = true,
+          pulseOffset = rng.nextFloat() * 6.28f,
+        )
+        sound.playBomb()
+        _uiState.update { s ->
+          val updated = s.copy(
+            coins = remainingCoins,
+            track = currentTrack.copy(bombs = currentTrack.bombs + bomb),
+            shockwaves = s.shockwaves + Shockwave(bombX, bombY, 14f, 120f, 0.42f, 0.42f, type.accentColor),
+            callouts = (s.callouts + FloatingCallout(nextCalloutBaseId, "BOMB ADDED!", bombX, bombY - 42f, 1.0f, 1.0f, type.accentColor)).takeLast(8),
+            shakeIntensity = maxOf(s.shakeIntensity, 8f),
+          )
+          persistCurrentState(updated)
+          updated
+        }
+      }
+
+      SabotageType.BOOST -> {
+        val targetMarbleId = state.activeBet?.marbleId ?: state.selectedMarbleId
+        val targetMarble = unfinished.firstOrNull { it.profile.id == targetMarbleId } ?: leader
+        val boostedMarbles = state.marbles.map { m ->
+          if (m.profile.id == targetMarble.profile.id && !m.finished) {
+            m.copy(
+              boostTimer = maxOf(m.boostTimer, 2.6f),
+              vy = maxOf(m.vy, 620f),
+              stunTimer = 0f,
+              hitFlashTimer = 0.4f,
+            )
+          } else {
+            m
+          }
+        }
+        sound.playBoost()
+        _uiState.update { s ->
+          val updated = s.copy(
+            coins = remainingCoins,
+            marbles = boostedMarbles,
+            shockwaves = s.shockwaves + Shockwave(targetMarble.x, targetMarble.y, 14f, 130f, 0.45f, 0.45f, type.accentColor),
+            callouts = (s.callouts + FloatingCallout(nextCalloutBaseId, "BOOSTED #${targetMarble.profile.id}!", targetMarble.x, targetMarble.y - 42f, 1.05f, 1.05f, type.accentColor)).takeLast(8),
+            shakeIntensity = maxOf(s.shakeIntensity, 7f),
+          )
+          persistCurrentState(updated)
+          updated
+        }
+      }
+
+      SabotageType.TRACK_SWITCH -> {
+        _uiState.update { s ->
+          val updated = s.copy(coins = remainingCoins)
+          persistCurrentState(updated)
+          updated
+        }
+        triggerInlineMidRaceShift(state.marbles, currentTrack)
+      }
+
+      SabotageType.RANDOM_BALL_SWITCH -> {
+        if (unfinished.size < 2) return
+        val picked = unfinished.shuffled(rng).take(2)
+        val a = picked[0]
+        val b = picked[1]
+        val swappedMarbles = state.marbles.map { m ->
+          when (m.profile.id) {
+            a.profile.id -> m.copy(
+              x = b.x,
+              y = b.y,
+              vx = b.vx,
+              vy = b.vy,
+              trail = emptyList(),
+              hitFlashTimer = 0.55f,
+            )
+            b.profile.id -> m.copy(
+              x = a.x,
+              y = a.y,
+              vx = a.vx,
+              vy = a.vy,
+              trail = emptyList(),
+              hitFlashTimer = 0.55f,
+            )
+            else -> m
+          }
+        }
+        val reranked = TrackGenerator.recalculateOdds(swappedMarbles, currentTrack, isPreRace = false, rng = rng)
+        sound.playWinFanfare()
+        _uiState.update { s ->
+          val swapLabel = "SWAP! #${a.profile.id} ↔ #${b.profile.id}"
+          val updated = s.copy(
+            coins = remainingCoins,
+            marbles = reranked,
+            oddsVersion = s.oddsVersion + 1,
+            shockwaves = s.shockwaves +
+              Shockwave(a.x, a.y, 14f, 140f, 0.52f, 0.52f, type.accentColor) +
+              Shockwave(b.x, b.y, 14f, 140f, 0.52f, 0.52f, com.example.ui.theme.ElectricCyan),
+            callouts = (s.callouts + FloatingCallout(nextCalloutBaseId, swapLabel, (a.x + b.x) / 2f, maxOf(a.y, b.y) - 44f, 1.3f, 1.3f, type.accentColor)).takeLast(8),
+            shakeIntensity = maxOf(s.shakeIntensity, 12f),
+          )
+          persistCurrentState(updated)
+          updated
+        }
+      }
+    }
+
+    showCoinBanner(-type.cost, "${type.shortLabel} DEPLOYED!")
+    pushCurrentStateToCloud()
   }
 
   fun clearHistory() {

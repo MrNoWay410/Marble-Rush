@@ -248,6 +248,7 @@ object TrackGenerator {
         TrapType.SLOW_FIELD -> 68f + rng.nextFloat() * 14f
         TrapType.SNAP_BOUNCE -> 48f + rng.nextFloat() * 10f
         TrapType.TRACK_SHIFT -> 52f + rng.nextFloat() * 8f
+        TrapType.OIL_SLICK -> 72f + rng.nextFloat() * 10f
       }
       val x = 160f + rng.nextFloat() * (TRACK_WORLD_WIDTH - 320f)
       val y = 760f + rng.nextFloat() * (FINISH_LINE_Y - 1250f)

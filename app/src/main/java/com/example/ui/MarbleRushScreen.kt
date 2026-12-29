@@ -61,6 +61,7 @@ import com.example.ui.components.NicknameDialog
 import com.example.ui.components.OpeningScene
 import com.example.ui.components.RaceHistorySheet
 import com.example.ui.components.RaceResultOverlay
+import com.example.ui.components.SabotageBar
 import com.example.ui.components.SettingsDialog
 import com.example.ui.components.TopGameBar
 import com.example.ui.components.TrackCanvas
@@ -385,6 +386,13 @@ fun MarbleRushScreen(
               )
             } else {
               LiveStandingsStrip(state = state)
+              if (state.phase == RacePhase.RACING && !isMultiplayerRace) {
+                SabotageBar(
+                  currentCoins = state.coins,
+                  enabled = true,
+                  onTriggerSabotage = { viewModel.triggerSabotage(it) },
+                )
+              }
             }
           }
         }
@@ -458,6 +466,19 @@ fun MarbleRushScreen(
                 modifier = Modifier.align(Alignment.Center),
               )
             }
+          }
+
+          AnimatedVisibility(
+            visible = state.phase == RacePhase.RACING && !isMultiplayerRace,
+            enter = expandVertically(expandFrom = Alignment.Bottom) + fadeIn(),
+            exit = shrinkVertically(shrinkTowards = Alignment.Bottom) + fadeOut(),
+          ) {
+            SabotageBar(
+              currentCoins = state.coins,
+              enabled = true,
+              onTriggerSabotage = { viewModel.triggerSabotage(it) },
+              modifier = Modifier.navigationBarsPadding(),
+            )
           }
 
           AnimatedVisibility(
