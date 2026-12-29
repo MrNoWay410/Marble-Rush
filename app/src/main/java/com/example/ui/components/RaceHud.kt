@@ -478,6 +478,37 @@ fun LiveStandingsStrip(
           }
         }
       }
+
+      if (state.gameMode == com.example.game.multiplayer.GameMode.MULTIPLAYER_ROOM && state.roomPlayers.isNotEmpty()) {
+        val totalPot = state.roomPlayers.sumOf { it.stake.toInt().coerceAtLeast(0) }
+        Row(
+          modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(ElectricCyan.copy(alpha = 0.14f))
+            .border(1.dp, ElectricCyan.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
+            .padding(horizontal = 8.dp, vertical = 4.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+          Text(
+            text = stringResource(R.string.mp_pot_badge_fmt, "%,d".format(totalPot)),
+            style = MaterialTheme.typography.labelSmall.copy(
+              fontFamily = JetBrainsMonoFamily,
+              color = GoldBright,
+              fontWeight = FontWeight.Bold,
+            ),
+          )
+          Text(
+            text = "${state.roomPlayers.size} / ${state.activeRoom?.maxPlayers ?: 10} PLAYERS · WINNER TAKES ALL",
+            style = MaterialTheme.typography.labelSmall.copy(
+              color = ElectricCyan,
+              fontSize = 9.5.sp,
+              fontWeight = FontWeight.Bold,
+            ),
+          )
+        }
+      }
     }
   }
 }

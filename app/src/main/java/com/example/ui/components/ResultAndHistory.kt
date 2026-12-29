@@ -123,17 +123,27 @@ fun RaceResultOverlay(
   onNextRace: () -> Unit,
   onRefillCoins: () -> Unit,
   onBackToMenu: (() -> Unit)? = null,
+  onBackToLobby: (() -> Unit)? = null,
+  isMultiplayerHost: Boolean = false,
   modifier: Modifier = Modifier,
 ) {
+  val potInfo = result.potInfo
   val didBet = result.betMarbleId != null && result.betStake > 0
-  val wonBet = didBet && result.betMarbleId == result.winnerMarbleId
+  val wonBet = if (potInfo != null) {
+    potInfo.iAmWinner
+  } else {
+    didBet && result.betMarbleId == result.winnerMarbleId
+  }
   val winnerProfile = MARBLE_ROSTER.firstOrNull { it.id == result.winnerMarbleId }
   val headerColor = when {
     wonBet -> WinEmerald
-    didBet -> LossCoral
+    didBet || potInfo != null -> LossCoral
     else -> GoldBright
   }
   val headerTitle = when {
+    potInfo != null && potInfo.iAmWinner && potInfo.isSplitPot -> stringResource(R.string.mp_pot_split_fmt, potInfo.myPayout)
+    potInfo != null && potInfo.iAmWinner -> stringResource(R.string.mp_pot_won_fmt, potInfo.myPayout)
+    potInfo != null -> stringResource(R.string.you_lost_title)
     wonBet -> stringResource(R.string.you_won_title)
     didBet -> stringResource(R.string.you_lost_title)
     else -> stringResource(R.string.no_bet_title)
@@ -281,14 +291,90 @@ fun RaceResultOverlay(
           }
         }
 
+        // Multiplayer Winner-Takes-The-Pot Summary Card
+        if (potInfo != null) {
+          Column(
+            modifier = Modifier
+              .fillMaxWidth()
+              .clip(RoundedCornerShape(16.dp))
+              .background(
+                Brush.horizontalGradient(
+                  colors = listOf(
+                    (if (potInfo.iAmWinner) WinEmerald else GoldAccent).copy(alpha = 0.20f),
+                    ArenaElevated.copy(alpha = 0.85f),
+                  )
+                )
+              )
+              .border(
+                1.5.dp,
+                (if (potInfo.iAmWinner) WinEmerald else GoldAccent).copy(alpha = 0.72f),
+                RoundedCornerShape(16.dp),
+              )
+              .padding(horizontal = 14.dp, vertical = 10.dp)
+              .testTag("race_result_pot_card"),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(3.dp),
+          ) {
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+              Icon(
+                imageVector = Icons.Rounded.Groups,
+                contentDescription = null,
+                tint = if (potInfo.iAmWinner) WinEmerald else GoldBright,
+                modifier = Modifier.size(16.dp),
+              )
+              Text(
+                text = "${stringResource(R.string.mp_total_pot)}: %,d".format(potInfo.totalPot),
+                style = MaterialTheme.typography.titleMedium.copy(
+                  fontFamily = JetBrainsMonoFamily,
+                  color = GoldBright,
+                  fontWeight = FontWeight.Bold,
+                ),
+              )
+            }
+            Text(
+              text = stringResource(
+                R.string.mp_pot_winner_fmt,
+                potInfo.winnerNicknames.joinToString(", "),
+              ),
+              style = MaterialTheme.typography.bodySmall.copy(
+                color = TextPrimary,
+                fontWeight = FontWeight.SemiBold,
+              ),
+              textAlign = TextAlign.Center,
+              maxLines = 2,
+              overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+              text = "${potInfo.playerCount} players · ${stringResource(R.string.mp_winner_takes_pot)}",
+              style = MaterialTheme.typography.labelSmall.copy(color = TextSecondary, fontSize = 10.sp),
+              textAlign = TextAlign.Center,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+          }
+        }
+
         // Payout Receipt Grid (Odds | Time | Payout | Balance)
         Row(
           modifier = Modifier.fillMaxWidth(),
           horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
           ReceiptStatCell(
-            label = if (didBet) stringResource(R.string.locked_odds_label) else stringResource(R.string.final_odds_label),
-            value = "x${MarbleRushViewModel.formatOdds(if (didBet) result.lockedOdds else result.winnerOdds)}",
+            label = if (potInfo != null) {
+              stringResource(R.string.mp_total_pot)
+            } else if (didBet) {
+              stringResource(R.string.locked_odds_label)
+            } else {
+              stringResource(R.string.final_odds_label)
+            },
+            value = if (potInfo != null) {
+              "%,d".format(potInfo.totalPot)
+            } else {
+              "x${MarbleRushViewModel.formatOdds(if (didBet) result.lockedOdds else result.winnerOdds)}"
+            },
             valueColor = GoldBright,
             modifier = Modifier.weight(1f),
           )
@@ -301,6 +387,7 @@ fun RaceResultOverlay(
           ReceiptStatCell(
             label = stringResource(R.string.payout_label),
             value = when {
+              potInfo != null && potInfo.iAmWinner -> "+%,d".format(potInfo.myPayout)
               wonBet -> "+%,d".format(result.payout)
               didBet -> "-%,d".format(result.betStake)
               else -> "—"
@@ -327,63 +414,107 @@ fun RaceResultOverlay(
           modifier = Modifier.fillMaxWidth(),
           horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-          if (onBackToMenu != null) {
-            OutlinedButton(
-              onClick = onBackToMenu,
-              border = BorderStroke(1.5.dp, ArenaOutline),
+          if (potInfo != null) {
+            val lobbyAction = onBackToLobby ?: onBackToMenu
+            if (lobbyAction != null) {
+              OutlinedButton(
+                onClick = lobbyAction,
+                border = BorderStroke(1.5.dp, ArenaOutline),
+                shape = RoundedCornerShape(14.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp),
+                modifier = Modifier
+                  .weight(if (isMultiplayerHost) 0.95f else 1f)
+                  .height(50.dp)
+                  .testTag("result_lobby_button"),
+              ) {
+                Icon(Icons.Rounded.Groups, contentDescription = null, tint = TextPrimary, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(4.dp))
+                Text(
+                  text = stringResource(R.string.mp_back_to_lobby),
+                  style = MaterialTheme.typography.labelLarge.copy(color = TextPrimary),
+                  maxLines = 1,
+                )
+              }
+            }
+            if (isMultiplayerHost) {
+              Button(
+                onClick = onNextRace,
+                colors = ButtonDefaults.buttonColors(containerColor = GoldAccent, contentColor = ArenaVoid),
+                shape = RoundedCornerShape(14.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp),
+                modifier = Modifier
+                  .weight(1.35f)
+                  .height(50.dp)
+                  .testTag("result_next_round_button"),
+              ) {
+                Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(22.dp))
+                Spacer(Modifier.width(4.dp))
+                Text(
+                  text = stringResource(R.string.mp_next_round),
+                  style = MaterialTheme.typography.titleLarge.copy(fontSize = 15.sp),
+                  maxLines = 1,
+                )
+              }
+            }
+          } else {
+            if (onBackToMenu != null) {
+              OutlinedButton(
+                onClick = onBackToMenu,
+                border = BorderStroke(1.5.dp, ArenaOutline),
+                shape = RoundedCornerShape(14.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp),
+                modifier = Modifier
+                  .weight(0.9f)
+                  .height(50.dp)
+                  .testTag("result_menu_button"),
+              ) {
+                Icon(Icons.Rounded.Home, contentDescription = null, tint = TextPrimary, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(4.dp))
+                Text(
+                  text = stringResource(R.string.menu_short),
+                  style = MaterialTheme.typography.labelLarge.copy(color = TextPrimary),
+                  maxLines = 1,
+                )
+              }
+            }
+            if (currentCoins <= 0) {
+              OutlinedButton(
+                onClick = onRefillCoins,
+                border = BorderStroke(1.5.dp, WinEmerald),
+                shape = RoundedCornerShape(14.dp),
+                contentPadding = PaddingValues(horizontal = 10.dp),
+                modifier = Modifier
+                  .weight(0.9f)
+                  .height(50.dp)
+                  .testTag("result_refill_button"),
+              ) {
+                Icon(Icons.Rounded.Refresh, contentDescription = null, tint = WinEmerald, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(4.dp))
+                Text(
+                  text = "+500",
+                  style = MaterialTheme.typography.labelLarge.copy(color = WinEmerald),
+                  maxLines = 1,
+                )
+              }
+            }
+            Button(
+              onClick = onNextRace,
+              colors = ButtonDefaults.buttonColors(containerColor = GoldAccent, contentColor = ArenaVoid),
               shape = RoundedCornerShape(14.dp),
               contentPadding = PaddingValues(horizontal = 12.dp),
               modifier = Modifier
-                .weight(if (currentCoins <= 0) 0.9f else 0.9f)
+                .weight(if (currentCoins <= 0 || onBackToMenu != null) 1.35f else 1f)
                 .height(50.dp)
-                .testTag("result_menu_button"),
+                .testTag("next_race_button"),
             ) {
-              Icon(Icons.Rounded.Home, contentDescription = null, tint = TextPrimary, modifier = Modifier.size(18.dp))
+              Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(22.dp))
               Spacer(Modifier.width(4.dp))
               Text(
-                text = stringResource(R.string.menu_short),
-                style = MaterialTheme.typography.labelLarge.copy(color = TextPrimary),
+                text = stringResource(R.string.next_race),
+                style = MaterialTheme.typography.titleLarge.copy(fontSize = 15.sp),
                 maxLines = 1,
               )
             }
-          }
-          if (currentCoins <= 0) {
-            OutlinedButton(
-              onClick = onRefillCoins,
-              border = BorderStroke(1.5.dp, WinEmerald),
-              shape = RoundedCornerShape(14.dp),
-              contentPadding = PaddingValues(horizontal = 10.dp),
-              modifier = Modifier
-                .weight(0.9f)
-                .height(50.dp)
-                .testTag("result_refill_button"),
-            ) {
-              Icon(Icons.Rounded.Refresh, contentDescription = null, tint = WinEmerald, modifier = Modifier.size(18.dp))
-              Spacer(Modifier.width(4.dp))
-              Text(
-                text = "+500",
-                style = MaterialTheme.typography.labelLarge.copy(color = WinEmerald),
-                maxLines = 1,
-              )
-            }
-          }
-          Button(
-            onClick = onNextRace,
-            colors = ButtonDefaults.buttonColors(containerColor = GoldAccent, contentColor = ArenaVoid),
-            shape = RoundedCornerShape(14.dp),
-            contentPadding = PaddingValues(horizontal = 12.dp),
-            modifier = Modifier
-              .weight(if (currentCoins <= 0 || onBackToMenu != null) 1.35f else 1f)
-              .height(50.dp)
-              .testTag("next_race_button"),
-          ) {
-            Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(22.dp))
-            Spacer(Modifier.width(4.dp))
-            Text(
-              text = stringResource(R.string.next_race),
-              style = MaterialTheme.typography.titleLarge.copy(fontSize = 15.sp),
-              maxLines = 1,
-            )
           }
         }
       }
@@ -1078,7 +1209,6 @@ fun RaceHistorySheet(
             }
           }
         }
-        MultiplayerRoadmapCard()
       }
 
       Row(
@@ -1298,65 +1428,6 @@ private fun HistoryRow(item: RaceResult) {
           else -> LossCoral
         },
       ),
-    )
-  }
-}
-
-@Composable
-private fun MultiplayerRoadmapCard() {
-  Row(
-    modifier = Modifier
-      .fillMaxWidth()
-      .clip(RoundedCornerShape(14.dp))
-      .background(ArenaElevated.copy(alpha = 0.45f))
-      .border(1.dp, ElectricCyan.copy(alpha = 0.30f), RoundedCornerShape(14.dp))
-      .padding(horizontal = 12.dp, vertical = 10.dp)
-      .testTag("multiplayer_roadmap_card"),
-    verticalAlignment = Alignment.CenterVertically,
-    horizontalArrangement = Arrangement.spacedBy(10.dp),
-  ) {
-    Box(
-      contentAlignment = Alignment.Center,
-      modifier = Modifier
-        .size(36.dp)
-        .clip(CircleShape)
-        .background(ElectricCyan.copy(alpha = 0.14f)),
-    ) {
-      Icon(
-        imageVector = Icons.Rounded.Groups,
-        contentDescription = null,
-        tint = ElectricCyan,
-        modifier = Modifier.size(20.dp),
-      )
-    }
-    Column(modifier = Modifier.weight(1f)) {
-      Text(
-        text = stringResource(R.string.multiplayer_coming_soon_title),
-        style = MaterialTheme.typography.bodyMedium.copy(
-          color = TextPrimary,
-          fontWeight = FontWeight.Bold,
-        ),
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-      )
-      Text(
-        text = stringResource(R.string.multiplayer_coming_soon_desc),
-        style = MaterialTheme.typography.labelSmall.copy(color = TextSecondary),
-        maxLines = 2,
-        overflow = TextOverflow.Ellipsis,
-      )
-    }
-    Text(
-      text = stringResource(R.string.coming_soon_badge),
-      style = MaterialTheme.typography.labelSmall.copy(
-        fontFamily = JetBrainsMonoFamily,
-        color = ElectricCyan,
-        fontWeight = FontWeight.Bold,
-      ),
-      modifier = Modifier
-        .clip(RoundedCornerShape(8.dp))
-        .background(ElectricCyan.copy(alpha = 0.14f))
-        .padding(horizontal = 8.dp, vertical = 4.dp),
     )
   }
 }

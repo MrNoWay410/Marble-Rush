@@ -132,11 +132,12 @@ service cloud.firestore {
       allow delete: if isOwner(userId) && isValidId(userId);
     }
 
-    // Reserved multiplayer rooms for future live head-to-head races
+    // Live multiplayer pot rooms (up to 10 players)
     match /rooms/{roomId} {
       allow get: if isSignedIn() && isValidRoomId(roomId) &&
         (request.auth.uid in existing().memberUids || existing().status == 'WAITING');
-      allow list: if isSignedIn() && request.auth.uid in resource.data.memberUids;
+      allow list: if isSignedIn() &&
+        (request.auth.uid in resource.data.memberUids || resource.data.status == 'WAITING');
 
       allow create: if isSignedIn() &&
         isValidRoomId(roomId) &&

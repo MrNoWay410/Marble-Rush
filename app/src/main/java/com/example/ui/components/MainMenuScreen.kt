@@ -31,6 +31,7 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.EmojiEvents
+import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.MonetizationOn
 import androidx.compose.material.icons.rounded.Person
@@ -84,6 +85,7 @@ import com.example.ui.theme.WinEmerald
 fun MainMenuScreen(
   state: GameUiState,
   onGoRace: () -> Unit,
+  onOpenMultiplayer: () -> Unit,
   onViewHighestWinnings: () -> Unit,
   onOpenSettings: () -> Unit,
   onOpenAbout: () -> Unit,
@@ -292,6 +294,52 @@ fun MainMenuScreen(
             color = ArenaVoid,
           ),
         )
+      }
+
+      // Secondary Hero CTA: MULTIPLAYER (Up to 10 Players · Winner Takes Pot)
+      Surface(
+        onClick = onOpenMultiplayer,
+        shape = RoundedCornerShape(16.dp),
+        color = ArenaSurface.copy(alpha = 0.92f),
+        border = BorderStroke(1.5.dp, ElectricCyan.copy(alpha = 0.7f)),
+        tonalElevation = 6.dp,
+        modifier = Modifier
+          .fillMaxWidth()
+          .height(58.dp)
+          .testTag("menu_multiplayer_button"),
+      ) {
+        Row(
+          modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 16.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.Center,
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.Groups,
+            contentDescription = null,
+            tint = ElectricCyan,
+            modifier = Modifier.size(24.dp),
+          )
+          Spacer(Modifier.width(10.dp))
+          Column(horizontalAlignment = Alignment.Start) {
+            Text(
+              text = stringResource(R.string.menu_multiplayer),
+              style = MaterialTheme.typography.titleMedium.copy(
+                color = ElectricCyan,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 1.2.sp,
+              ),
+            )
+            Text(
+              text = stringResource(R.string.menu_multiplayer_sub),
+              style = MaterialTheme.typography.labelSmall.copy(
+                color = TextSecondary,
+                fontSize = 10.5.sp,
+              ),
+            )
+          }
+        }
       }
 
       // 2x2 Menu Selection Grid

@@ -210,9 +210,12 @@ test("Multiplayer rooms: create, self-join, member query, player bets, and isola
     })
   );
 
-  // Member query succeeds; unfiltered list fails
+  // Member query and open WAITING lobby query succeed; unfiltered list fails
   await assertSucceeds(
     bob.collection("rooms").where("memberUids", "array-contains", BOB_UID).get()
+  );
+  await assertSucceeds(
+    eve.collection("rooms").where("status", "==", "WAITING").get()
   );
   await assertFails(bob.collection("rooms").get());
 
@@ -246,6 +249,57 @@ test("Multiplayer rooms: create, self-join, member query, player bets, and isola
   await assertFails(
     eve.collection("rooms").doc("RUSH01").update({
       memberUids: [ALICE_UID, BOB_UID, EVE_UID],
+      updatedAt: updated,
+    })
+  );
+});
+
+test("Multiplayer rooms enforce 10-player maximum capacity", async () => {
+  const host = testEnv.authenticatedContext("user_0").firestore();
+  const created = new Date(Date.now() - 8000);
+  const updated = new Date(Date.now() - 1000);
+
+  await assertSucceeds(
+    host.collection("rooms").doc("POT10X").set({
+      roomId: "POT10X",
+      hostUserId: "user_0",
+      status: "WAITING",
+      trackLayout: "TURBO_HIGHWAY",
+      trackSeed: 123456,
+      maxPlayers: 10,
+      memberUids: ["user_0"],
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Reject maxPlayers > 10
+  await assertFails(
+    host.collection("rooms").doc("TOOBIG").set({
+      roomId: "TOOBIG",
+      hostUserId: "user_0",
+      status: "WAITING",
+      trackLayout: "TURBO_HIGHWAY",
+      trackSeed: 123456,
+      maxPlayers: 11,
+      memberUids: ["user_0"],
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Reject 11th member joining a 10-player room
+  const tenMembers = Array.from({ length: 10 }, (_, i) => `user_${i}`);
+  await assertSucceeds(
+    host.collection("rooms").doc("POT10X").update({
+      memberUids: tenMembers,
+      updatedAt: updated,
+    })
+  );
+  const eleventh = testEnv.authenticatedContext("user_10").firestore();
+  await assertFails(
+    eleventh.collection("rooms").doc("POT10X").update({
+      memberUids: [...tenMembers, "user_10"],
       updatedAt: updated,
     })
   );

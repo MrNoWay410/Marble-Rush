@@ -113,13 +113,6 @@ fun BettingPanel(
     label = "payout_pulse",
   )
 
-  val shiftProgress by animateFloatAsState(
-    targetValue = (state.shiftCountdownSeconds.toFloat() / MarbleRushViewModel.PRE_RACE_SHIFT_INTERVAL_SEC)
-      .coerceIn(0f, 1f),
-    animationSpec = tween(durationMillis = 850, easing = LinearEasing),
-    label = "shift_progress",
-  )
-
   Surface(
     color = ArenaSurface.copy(alpha = 0.96f),
     shape = if (isExpandedLayout) RoundedCornerShape(24.dp) else RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
@@ -167,24 +160,13 @@ fun BettingPanel(
               maxLines = 1,
               overflow = TextOverflow.Ellipsis,
             )
-            Row(
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-              Text(
-                text = stringResource(R.string.shift_countdown_fmt, state.shiftCountdownSeconds),
-                style = MaterialTheme.typography.labelSmall.copy(color = ShiftViolet),
-              )
-              LinearProgressIndicator(
-                progress = { shiftProgress },
-                modifier = Modifier
-                  .width(56.dp)
-                  .height(4.dp)
-                  .clip(RoundedCornerShape(2.dp)),
-                color = ShiftViolet,
-                trackColor = ArenaElevated,
-              )
-            }
+            val shiftTrapCount = state.track?.traps?.count { it.type == com.example.game.TrapType.TRACK_SHIFT } ?: 0
+            Text(
+              text = stringResource(R.string.shift_traps_fmt, shiftTrapCount),
+              style = MaterialTheme.typography.labelSmall.copy(color = ShiftViolet),
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
           }
         }
 
@@ -215,33 +197,6 @@ fun BettingPanel(
               Text(
                 text = stringResource(R.string.ai_scout_button),
                 style = MaterialTheme.typography.labelLarge.copy(fontSize = 11.sp, color = ElectricCyan),
-              )
-            }
-          }
-
-          Surface(
-            onClick = onManualShift,
-            shape = RoundedCornerShape(12.dp),
-            color = ShiftViolet.copy(alpha = 0.16f),
-            border = BorderStroke(1.dp, ShiftViolet.copy(alpha = 0.6f)),
-            modifier = Modifier
-              .minimumInteractiveComponentSize()
-              .testTag("shift_track_button"),
-          ) {
-            Row(
-              modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-              Icon(
-                imageVector = Icons.Rounded.Shuffle,
-                contentDescription = stringResource(R.string.shift_track),
-                tint = ShiftViolet,
-                modifier = Modifier.size(15.dp),
-              )
-              Text(
-                text = stringResource(R.string.shift_track),
-                style = MaterialTheme.typography.labelLarge.copy(fontSize = 11.sp, color = ShiftViolet),
               )
             }
           }

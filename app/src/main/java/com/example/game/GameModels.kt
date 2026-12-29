@@ -4,11 +4,13 @@ import androidx.compose.ui.graphics.Color
 import com.example.ai.AiRecapState
 import com.example.ai.AiScoutState
 import com.example.game.multiplayer.GameMode
+import com.example.game.multiplayer.MultiplayerRoomDoc
+import com.example.game.multiplayer.RoomPlayerDoc
 
 const val TRACK_WORLD_WIDTH = 1000f
-const val TRACK_WORLD_LENGTH = 8600f
+const val TRACK_WORLD_LENGTH = 15050f
 const val START_LINE_Y = 250f
-const val FINISH_LINE_Y = 8220f
+const val FINISH_LINE_Y = 14650f
 const val MARBLE_RADIUS = 24f
 const val STARTING_COINS = 1000
 const val REFILL_COINS = 500
@@ -64,40 +66,40 @@ enum class TrackLayoutType(
     shortTag = "PEGS",
     accentColor = Color(0xFF22D3EE),
     railGlowColor = Color(0xFF0EA5E9),
-    bombCount = 13,
-    boostCount = 16,
+    bombCount = 22,
+    boostCount = 26,
   ),
   VORTEX_SPLIT(
     displayName = "Vortex Split",
     shortTag = "SPLIT",
     accentColor = Color(0xFFA78BFA),
     railGlowColor = Color(0xFF7C3AED),
-    bombCount = 15,
-    boostCount = 15,
+    bombCount = 24,
+    boostCount = 25,
   ),
   ZIGZAG_CHICANES(
     displayName = "Chicane Run",
     shortTag = "ZIGZAG",
     accentColor = Color(0xFFFFC857),
     railGlowColor = Color(0xFFF59E0B),
-    bombCount = 14,
-    boostCount = 17,
+    bombCount = 23,
+    boostCount = 28,
   ),
   TURBO_HIGHWAY(
     displayName = "Turbo Rush",
     shortTag = "TURBO",
     accentColor = Color(0xFFA3E635),
     railGlowColor = Color(0xFF65A30D),
-    bombCount = 16,
-    boostCount = 22,
+    bombCount = 26,
+    boostCount = 34,
   ),
   FUNNEL_CHAOS(
     displayName = "Funnel Chaos",
     shortTag = "CHAOS",
     accentColor = Color(0xFFFF5E73),
     railGlowColor = Color(0xFFE11D48),
-    bombCount = 18,
-    boostCount = 16,
+    bombCount = 29,
+    boostCount = 26,
   ),
 }
 
@@ -203,6 +205,7 @@ data class SpinningWheel(
 enum class TrapType {
   SLOW_FIELD,
   SNAP_BOUNCE,
+  TRACK_SHIFT,
 }
 
 data class TrapZone(
@@ -298,6 +301,17 @@ data class PlayerRecord(
   val lastPlayedMs: Long = 0L,
 )
 
+data class MultiplayerPotInfo(
+  val roomId: String,
+  val totalPot: Int,
+  val playerCount: Int,
+  val winnerNicknames: List<String>,
+  val winnerMarbleRank: Int,
+  val myPayout: Int,
+  val iAmWinner: Boolean,
+  val isSplitPot: Boolean,
+)
+
 data class RaceResult(
   val raceNumber: Int,
   val playerNickname: String = "Player",
@@ -318,6 +332,7 @@ data class RaceResult(
   val netDelta: Int,
   val balanceAfter: Int,
   val timestampMs: Long,
+  val potInfo: MultiplayerPotInfo? = null,
 )
 
 data class CoinDeltaBanner(
@@ -372,6 +387,16 @@ data class GameUiState(
   val cloudLeaderboard: List<PlayerRecord> = emptyList(),
   val gameMode: GameMode = GameMode.SOLO,
   val activeRoomId: String? = null,
+  val openRooms: List<MultiplayerRoomDoc> = emptyList(),
+  val myRooms: List<MultiplayerRoomDoc> = emptyList(),
+  val activeRoom: MultiplayerRoomDoc? = null,
+  val roomPlayers: List<RoomPlayerDoc> = emptyList(),
+  val multiplayerError: String? = null,
+  val multiplayerBusy: Boolean = false,
+  val multiplayerSelectedLayout: TrackLayoutType = TrackLayoutType.PINBALL_PEGS,
+  val multiplayerDraftMarbleId: Int = 1,
+  val multiplayerDraftStake: Int = 100,
+  val multiplayerStartSignal: Long = 0L,
   val aiScoutState: AiScoutState = AiScoutState.Idle,
   val aiRecapState: AiRecapState = AiRecapState.Idle,
   val timeSeconds: Float = 0f,

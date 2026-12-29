@@ -48,11 +48,13 @@ import com.example.data.GoogleAuthHelper
 import com.example.data.findActivity
 import com.example.game.MarbleRushViewModel
 import com.example.game.RacePhase
+import com.example.game.multiplayer.GameMode
 import com.example.ui.components.AboutDialog
 import com.example.ui.components.BettingPanel
 import com.example.ui.components.CountdownOverlay
 import com.example.ui.components.LiveStandingsStrip
 import com.example.ui.components.MainMenuScreen
+import com.example.ui.components.MultiplayerLobbyScreen
 import com.example.ui.components.NicknameDialog
 import com.example.ui.components.OpeningScene
 import com.example.ui.components.RaceHistorySheet
@@ -69,6 +71,7 @@ import com.google.firebase.auth.auth
 private enum class AppDestination {
   OPENING,
   MENU,
+  MULTIPLAYER,
   RACE,
 }
 
@@ -85,6 +88,7 @@ fun MarbleRushScreen(
   var destination by remember { mutableStateOf(AppDestination.OPENING) }
   var showAboutDialog by remember { mutableStateOf(false) }
   var historyInitialTab by remember { mutableStateOf(0) }
+  var handledStartSignal by remember { mutableStateOf(0L) }
 
   // Sync device max refresh rate & active preferred Hz (60 / 90 / 120Hz)
   LaunchedEffect(maxDisplayHz) {
@@ -120,19 +124,55 @@ fun MarbleRushScreen(
     }
   }
 
+  // Observe open/my multiplayer rooms when inside the multiplayer lobby
+  LaunchedEffect(destination, state.signedInUserId) {
+    if (destination == AppDestination.MULTIPLAYER && state.signedInUserId != null) {
+      viewModel.startLobbyObservers()
+    } else if (destination == AppDestination.MENU || (destination == AppDestination.RACE && state.gameMode == GameMode.SOLO)) {
+      viewModel.stopLobbyObservers()
+    }
+  }
+
+  // Jump all players in the room straight into the live race when the host starts it
+  LaunchedEffect(state.multiplayerStartSignal) {
+    if (state.multiplayerStartSignal > handledStartSignal) {
+      handledStartSignal = state.multiplayerStartSignal
+      destination = AppDestination.RACE
+    }
+  }
+
+  val isMultiplayerRace = state.gameMode == GameMode.MULTIPLAYER_ROOM
+  val isMultiplayerHost = state.activeRoom != null &&
+    state.signedInUserId != null &&
+    state.activeRoom?.hostUserId == state.signedInUserId
+
   val navigateToMenu: () -> Unit = {
     viewModel.prepareReturnToMenu()
     destination = AppDestination.MENU
   }
 
-  // BackHandler closes open modal dialogs/sheets first, or returns from Race back to Main Menu
-  BackHandler(enabled = state.showHistorySheet || state.showNicknameDialog || state.showSettingsDialog || showAboutDialog || destination == AppDestination.RACE) {
+  val navigateToLobby: () -> Unit = {
+    viewModel.prepareReturnToMenu()
+    destination = AppDestination.MULTIPLAYER
+  }
+
+  // BackHandler closes open modal dialogs/sheets first, or steps back through Multiplayer / Race / Menu
+  BackHandler(
+    enabled = state.showHistorySheet ||
+      state.showNicknameDialog ||
+      state.showSettingsDialog ||
+      showAboutDialog ||
+      destination == AppDestination.RACE ||
+      destination == AppDestination.MULTIPLAYER,
+  ) {
     when {
       showAboutDialog -> showAboutDialog = false
       state.showSettingsDialog -> viewModel.setSettingsDialogVisible(false)
       state.showNicknameDialog -> viewModel.setNicknameDialogVisible(false)
       state.showHistorySheet -> viewModel.setHistorySheetVisible(false)
+      destination == AppDestination.RACE && isMultiplayerRace -> navigateToLobby()
       destination == AppDestination.RACE -> navigateToMenu()
+      destination == AppDestination.MULTIPLAYER -> navigateToMenu()
     }
   }
 
@@ -205,7 +245,11 @@ fun MarbleRushScreen(
       if (destination == AppDestination.MENU) {
         MainMenuScreen(
           state = state,
-          onGoRace = { destination = AppDestination.RACE },
+          onGoRace = {
+            viewModel.enterSoloMode()
+            destination = AppDestination.RACE
+          },
+          onOpenMultiplayer = { destination = AppDestination.MULTIPLAYER },
           onViewHighestWinnings = {
             historyInitialTab = 1
             viewModel.setHistorySheetVisible(true)
@@ -214,6 +258,23 @@ fun MarbleRushScreen(
           onOpenAbout = { showAboutDialog = true },
           onEditNickname = { viewModel.setNicknameDialogVisible(true) },
           onQuit = { context.findActivity()?.finishAffinity() },
+        )
+      } else if (destination == AppDestination.MULTIPLAYER) {
+        MultiplayerLobbyScreen(
+          state = state,
+          onBack = navigateToMenu,
+          onAuthSuccess = { viewModel.onAuthStateChanged() },
+          onAuthError = { viewModel.setAuthError(it) },
+          onSelectLayout = { viewModel.setMultiplayerDraftLayout(it) },
+          onCreateRoom = { viewModel.createMultiplayerRoom() },
+          onJoinRoom = { viewModel.joinMultiplayerRoom(it) },
+          onLeaveRoom = { viewModel.leaveMultiplayerRoom() },
+          onSelectMarble = { viewModel.setMultiplayerDraftMarble(it) },
+          onSetStake = { viewModel.setMultiplayerDraftStake(it) },
+          onToggleReady = { viewModel.toggleMultiplayerReady() },
+          onHostStartRace = { viewModel.hostStartMultiplayerRace() },
+          onHostNextRound = { viewModel.hostNextMultiplayerRound() },
+          onClearError = { viewModel.clearMultiplayerError() },
         )
       } else {
       val isExpanded = maxWidth >= 700.dp
@@ -253,9 +314,18 @@ fun MarbleRushScreen(
                 currentCoins = state.coins,
                 aiRecapState = state.aiRecapState,
                 onRequestAiRecap = { viewModel.requestAiRecap() },
-                onNextRace = { viewModel.nextRace() },
+                onNextRace = {
+                  if (isMultiplayerRace) {
+                    viewModel.hostNextMultiplayerRound()
+                    destination = AppDestination.MULTIPLAYER
+                  } else {
+                    viewModel.nextRace()
+                  }
+                },
                 onRefillCoins = { viewModel.refillCoins() },
                 onBackToMenu = navigateToMenu,
+                onBackToLobby = if (isMultiplayerRace) navigateToLobby else null,
+                isMultiplayerHost = isMultiplayerHost,
                 modifier = Modifier.align(Alignment.Center),
               )
             }
@@ -275,7 +345,7 @@ fun MarbleRushScreen(
                 viewModel.setHistorySheetVisible(true)
               },
               onEditNickname = { viewModel.setNicknameDialogVisible(true) },
-              onBackToMenu = navigateToMenu,
+              onBackToMenu = if (isMultiplayerRace) navigateToLobby else navigateToMenu,
             )
             if (state.phase == RacePhase.BETTING) {
               BettingPanel(
@@ -306,7 +376,7 @@ fun MarbleRushScreen(
               viewModel.setHistorySheetVisible(true)
             },
             onEditNickname = { viewModel.setNicknameDialogVisible(true) },
-            onBackToMenu = navigateToMenu,
+            onBackToMenu = if (isMultiplayerRace) navigateToLobby else navigateToMenu,
           )
 
           AnimatedVisibility(
@@ -351,9 +421,18 @@ fun MarbleRushScreen(
                 currentCoins = state.coins,
                 aiRecapState = state.aiRecapState,
                 onRequestAiRecap = { viewModel.requestAiRecap() },
-                onNextRace = { viewModel.nextRace() },
+                onNextRace = {
+                  if (isMultiplayerRace) {
+                    viewModel.hostNextMultiplayerRound()
+                    destination = AppDestination.MULTIPLAYER
+                  } else {
+                    viewModel.nextRace()
+                  }
+                },
                 onRefillCoins = { viewModel.refillCoins() },
                 onBackToMenu = navigateToMenu,
+                onBackToLobby = if (isMultiplayerRace) navigateToLobby else null,
+                isMultiplayerHost = isMultiplayerHost,
                 modifier = Modifier.align(Alignment.Center),
               )
             }

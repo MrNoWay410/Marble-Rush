@@ -202,11 +202,11 @@ object TrackGenerator {
       }
     }
 
-    // Place random Spinning Paddle Wheels (4 per track)
+    // Place random Spinning Paddle Wheels (7 per track)
     val spinningWheels = mutableListOf<SpinningWheel>()
-    val wheelTarget = 4
+    val wheelTarget = 7
     var wheelAttempts = 0
-    while (spinningWheels.size < wheelTarget && wheelAttempts < 80) {
+    while (spinningWheels.size < wheelTarget && wheelAttempts < 140) {
       wheelAttempts++
       val r = 82f + rng.nextFloat() * 20f
       val x = 190f + rng.nextFloat() * (TRACK_WORLD_WIDTH - 380f)
@@ -233,14 +233,22 @@ object TrackGenerator {
       }
     }
 
-    // Place random Trap Zones (Slow Vortex + Snap Bounce traps, 6 per track)
+    // Place random Trap Zones (Slow Vortex, Snap Bounce, and Change Track traps, 11 per track)
     val traps = mutableListOf<TrapZone>()
-    val trapTarget = 6
+    val trapTarget = 11
     var trapAttempts = 0
-    while (traps.size < trapTarget && trapAttempts < 120) {
+    while (traps.size < trapTarget && trapAttempts < 220) {
       trapAttempts++
-      val trapType = if (traps.size % 2 == 0) TrapType.SLOW_FIELD else TrapType.SNAP_BOUNCE
-      val r = if (trapType == TrapType.SLOW_FIELD) 68f + rng.nextFloat() * 14f else 48f + rng.nextFloat() * 10f
+      val trapType = when (traps.size % 3) {
+        0 -> TrapType.SLOW_FIELD
+        1 -> TrapType.SNAP_BOUNCE
+        else -> TrapType.TRACK_SHIFT
+      }
+      val r = when (trapType) {
+        TrapType.SLOW_FIELD -> 68f + rng.nextFloat() * 14f
+        TrapType.SNAP_BOUNCE -> 48f + rng.nextFloat() * 10f
+        TrapType.TRACK_SHIFT -> 52f + rng.nextFloat() * 8f
+      }
       val x = 160f + rng.nextFloat() * (TRACK_WORLD_WIDTH - 320f)
       val y = 760f + rng.nextFloat() * (FINISH_LINE_Y - 1250f)
       val clearOfWheel = spinningWheels.none { hypot(it.x - x, it.y - y) < it.radius + r + 80f }
@@ -323,10 +331,10 @@ object TrackGenerator {
       val p = m.profile
       val trackAffinity = if (p.preferredTrack == track.layoutType) 0.42f else -0.05f
       // Evaluate hazards vs boosts in marble's lane corridor ahead
-      val aheadBoosts = track.boostPads.count { b -> b.y > m.y && b.y < m.y + 2200f && abs(b.x - m.x) < 165f }
-      val aheadBombs = track.bombs.count { b -> b.armed && b.y > m.y && b.y < m.y + 2200f && abs(b.x - m.x) < 150f }
-      val aheadTraps = track.traps.count { t -> t.y > m.y && t.y < m.y + 2200f && abs(t.x - m.x) < 155f }
-      val aheadWheels = track.spinningWheels.count { w -> w.y > m.y && w.y < m.y + 2200f && abs(w.x - m.x) < 180f }
+      val aheadBoosts = track.boostPads.count { b -> b.y > m.y && b.y < m.y + 2600f && abs(b.x - m.x) < 165f }
+      val aheadBombs = track.bombs.count { b -> b.armed && b.y > m.y && b.y < m.y + 2600f && abs(b.x - m.x) < 150f }
+      val aheadTraps = track.traps.count { t -> t.y > m.y && t.y < m.y + 2600f && abs(t.x - m.x) < 155f }
+      val aheadWheels = track.spinningWheels.count { w -> w.y > m.y && w.y < m.y + 2600f && abs(w.x - m.x) < 180f }
       val corridorScore = aheadBoosts * 0.14f -
         aheadBombs * (0.16f / p.bombResistFactor) -
         aheadTraps * 0.08f -

@@ -27,13 +27,14 @@ data class PhysicsStepResult(
   val pegHits: Int,
   val boostHits: Int,
   val bombHits: Int,
+  val trackShiftTriggered: Boolean = false,
   val winnerMarbleId: Int?,
 )
 
 object MarblePhysicsEngine {
   private const val LEFT_WALL_X = 48f
   private const val RIGHT_WALL_X = TRACK_WORLD_WIDTH - 48f
-  private const val GRAVITY = 560f
+  private const val GRAVITY = 440f
   private const val SUB_STEPS = 2
   private var nextCalloutId = 1
 
@@ -66,6 +67,7 @@ object MarblePhysicsEngine {
     var pegHits = 0
     var boostHits = 0
     var bombHits = 0
+    var trackShiftTriggered = false
     var firstWinnerId: Int? = null
 
     val hadWinnerAlready = marbles.any { it.finished }
@@ -137,15 +139,15 @@ object MarblePhysicsEngine {
           }
 
           // Anti-stall safeguard: always keep marbles flowing downwards!
-          if (!m.finished && newStun <= 0.05f && vy < 130f) {
+          if (!m.finished && newStun <= 0.05f && vy < 145f) {
             vy += 420f * subDt
             if (abs(vx) < 25f) {
               vx += if (rng.nextBoolean()) 75f else -75f
             }
           }
 
-          val maxVy = if (newBoost > 0f) 960f else 690f
-          vy = vy.coerceIn(-460f, maxVy)
+          val maxVy = if (newBoost > 0f) 680f else 470f
+          vy = vy.coerceIn(-420f, maxVy)
           vx = vx.coerceIn(-680f, 680f)
 
           var nx = m.x + vx * subDt
@@ -204,10 +206,12 @@ object MarblePhysicsEngine {
           if (m.finished) continue
           for (pIdx in pegs.indices) {
             val p = pegs[pIdx]
-            val dx = m.x - p.x
-            val dy = m.y - p.y
-            val dist = hypot(dx, dy)
             val minDist = m.radius + p.radius
+            val dy = m.y - p.y
+            if (abs(dy) > minDist) continue
+            val dx = m.x - p.x
+            if (abs(dx) > minDist) continue
+            val dist = hypot(dx, dy)
             if (dist < minDist && dist > 0.0001f) {
               val nx = dx / dist
               val ny = dy / dist
@@ -251,6 +255,8 @@ object MarblePhysicsEngine {
           if (m.finished) continue
           for (bIdx in barriers.indices) {
             val b = barriers[bIdx]
+            val minDist = m.radius + b.thickness * 0.5f
+            if (m.y < min(b.y1, b.y2) - minDist || m.y > max(b.y1, b.y2) + minDist) continue
             val dx = b.x2 - b.x1
             val dy = b.y2 - b.y1
             val lenSq = dx * dx + dy * dy
@@ -261,7 +267,6 @@ object MarblePhysicsEngine {
             val distX = m.x - cx
             val distY = m.y - cy
             val dist = hypot(distX, distY)
-            val minDist = m.radius + b.thickness * 0.5f
             if (dist < minDist && dist > 0.0001f) {
               val nx = distX / dist
               val ny = distY / dist
@@ -358,7 +363,7 @@ object MarblePhysicsEngine {
                   rvx -= (1f + restitution) * relDot * nx
                   rvy -= (1f + restitution) * relDot * ny
                   rvx = (rvx + vBladeX * 0.22f).coerceIn(-680f, 680f)
-                  rvy = (rvy + vBladeY * 0.22f).coerceIn(-460f, 760f)
+                  rvy = (rvy + vBladeY * 0.22f).coerceIn(-420f, 680f)
                   if (w.hitGlow < 0.25f) {
                     pegHits++
                     w = w.copy(hitGlow = 1f)
@@ -426,8 +431,8 @@ object MarblePhysicsEngine {
             val hitY = abs(m.y - pad.y) < pad.height * 0.58f + m.radius * 0.5f
             if (hitX && hitY) {
               val angleRad = pad.angleDeg * (PI / 180.0).toFloat()
-              val boostX = sin(angleRad) * 260f
-              val boostY = max(m.vy + 420f, 820f)
+              val boostX = sin(angleRad) * 240f
+              val boostY = max(m.vy + 260f, 620f)
               marbles[i] = m.copy(
                 vx = m.vx * 0.65f + boostX,
                 vy = boostY,
@@ -510,7 +515,7 @@ object MarblePhysicsEngine {
               TrapType.SLOW_FIELD -> {
                 if (dist < trap.radius) {
                   val draggedVx = m.vx * 0.962f
-                  val draggedVy = (m.vy * 0.92f).coerceAtLeast(115f)
+                  val draggedVy = (m.vy * 0.92f).coerceAtLeast(130f)
                   val drainedBoost = (m.boostTimer - subDt * 6f).coerceAtLeast(0f)
                   marbles[i] = m.copy(
                     vx = draggedVx,
@@ -567,6 +572,29 @@ object MarblePhysicsEngine {
                   )
                   if (callouts.size < 8) {
                     callouts += FloatingCallout(nextCalloutId++, "TRAP!", m.x, m.y - 36f, 0.75f, 0.75f, BombCrimson)
+                  }
+                }
+              }
+
+              TrapType.TRACK_SHIFT -> {
+                if (!trackShiftTriggered && trap.cooldownTimer <= 0f && dist < trap.radius + m.radius * 0.35f) {
+                  trackShiftTriggered = true
+                  trap = trap.copy(triggerFlash = 1f, cooldownTimer = 6.0f)
+                  traps[trIdx] = trap
+                  shakeAdded = max(shakeAdded, 14f)
+                  shockwaves += Shockwave(trap.x, trap.y, 16f, trap.radius * 2.4f, 0.55f, 0.55f, ShiftViolet)
+                  shockwaves += Shockwave(trap.x, trap.y, 12f, trap.radius * 1.7f, 0.42f, 0.42f, ElectricCyan)
+                  spawnSparks(
+                    particles,
+                    trap.x,
+                    trap.y,
+                    (16 * graphicsQuality.particleMultiplier).toInt().coerceAtLeast(8),
+                    ShiftViolet,
+                    rng,
+                    maxParticles = (180 * graphicsQuality.particleMultiplier).toInt(),
+                  )
+                  if (callouts.size < 8) {
+                    callouts += FloatingCallout(nextCalloutId++, "SHIFT!", m.x, m.y - 40f, 0.9f, 0.9f, ElectricCyan)
                   }
                 }
               }
@@ -676,6 +704,7 @@ object MarblePhysicsEngine {
       pegHits = pegHits,
       boostHits = boostHits,
       bombHits = bombHits,
+      trackShiftTriggered = trackShiftTriggered,
       winnerMarbleId = firstWinnerId,
     )
   }

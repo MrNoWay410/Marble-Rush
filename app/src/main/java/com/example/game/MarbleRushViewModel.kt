@@ -10,9 +10,11 @@ import com.example.ai.GeminiRaceAnalyst
 import com.example.audio.SoundEngine
 import com.example.data.CloudSyncRepository
 import com.example.data.MarbleBankPrefs
+import com.example.data.MultiplayerRepository
 import com.example.data.SavedBankSnapshot
 import com.example.game.multiplayer.GameMode
 import com.example.game.multiplayer.RaceSeedSpec
+import com.example.game.multiplayer.RoomStatus
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestoreException
@@ -31,9 +33,11 @@ import kotlin.random.Random
 class MarbleRushViewModel(application: Application) : AndroidViewModel(application) {
   private val prefs = MarbleBankPrefs(application)
   private val cloudRepo by lazy { CloudSyncRepository(application) }
+  private val multiplayerRepo by lazy { MultiplayerRepository(application) }
   private val aiAnalyst by lazy { GeminiRaceAnalyst() }
   private val sound = SoundEngine()
   private val rng = Random(System.currentTimeMillis())
+  private var raceRng: Random = rng
 
   private val _uiState = MutableStateFlow(GameUiState())
   val uiState: StateFlow<GameUiState> = _uiState.asStateFlow()
@@ -42,8 +46,13 @@ class MarbleRushViewModel(application: Application) : AndroidViewModel(applicati
   private var countdownJob: Job? = null
   private var bannerClearJob: Job? = null
   private var leaderboardJob: Job? = null
+  private var openRoomsJob: Job? = null
+  private var myRoomsJob: Job? = null
+  private var activeRoomJob: Job? = null
+  private var roomPlayersJob: Job? = null
   private var aiScoutJob: Job? = null
   private var aiRecapJob: Job? = null
+  private var lastLaunchedRoomSeed: Long? = null
   private var lastOddsTickTime = 0f
   private var midShift1Triggered = false
   private var midShift2Triggered = false
@@ -137,11 +146,19 @@ class MarbleRushViewModel(application: Application) : AndroidViewModel(applicati
     if (user == null) {
       leaderboardJob?.cancel()
       leaderboardJob = null
+      stopLobbyObservers()
+      stopActiveRoomObservers()
       _uiState.update {
         it.copy(
           signedInUserId = null,
           signedInEmail = null,
           cloudLeaderboard = emptyList(),
+          openRooms = emptyList(),
+          myRooms = emptyList(),
+          activeRoom = null,
+          roomPlayers = emptyList(),
+          activeRoomId = null,
+          gameMode = GameMode.SOLO,
         )
       }
       return
@@ -416,20 +433,7 @@ class MarbleRushViewModel(application: Application) : AndroidViewModel(applicati
 
   private fun startPreRaceShiftTimer() {
     preRaceShiftJob?.cancel()
-    preRaceShiftJob = viewModelScope.launch {
-      while (true) {
-        delay(1000L)
-        val s = _uiState.value
-        if (s.phase != RacePhase.BETTING) continue
-        val nextSec = s.shiftCountdownSeconds - 1
-        if (nextSec <= 0) {
-          performTrackShift(isMidRace = false)
-          _uiState.update { it.copy(shiftCountdownSeconds = PRE_RACE_SHIFT_INTERVAL_SEC) }
-        } else {
-          _uiState.update { it.copy(shiftCountdownSeconds = nextSec) }
-        }
-      }
-    }
+    // Track shifts now happen strictly when a marble hits a Change Track trap during a race.
   }
 
   private fun performTrackShift(isMidRace: Boolean) {
@@ -574,7 +578,7 @@ class MarbleRushViewModel(application: Application) : AndroidViewModel(applicati
       shockwavesInput = state.shockwaves,
       calloutsInput = state.callouts,
       confettiInput = state.confetti,
-      rng = rng,
+      rng = raceRng,
       graphicsQuality = state.graphicsQuality,
     )
 
@@ -587,28 +591,12 @@ class MarbleRushViewModel(application: Application) : AndroidViewModel(applicati
     val targetCameraY = (leadY - 620f).coerceIn(0f, TRACK_WORLD_LENGTH - 1500f)
     val smoothCamY = state.cameraY + (targetCameraY - state.cameraY) * (dt * 6.5f).coerceAtMost(1f)
 
-    // Mid-race dynamic Track Shift checks!
-    var showShiftWarning = state.shiftWarningActive
-    if (isRacing && result.winnerMarbleId == null) {
-      val progress = ((leadY - START_LINE_Y) / (FINISH_LINE_Y - START_LINE_Y)).coerceIn(0f, 1f)
-      if (!midShift1WarningSent && progress >= shiftTriggerProgress1 - 0.08f) {
-        midShift1WarningSent = true
-        showShiftWarning = true
-      } else if (!midShift1Triggered && progress >= shiftTriggerProgress1) {
-        midShift1Triggered = true
-        showShiftWarning = false
-        triggerInlineMidRaceShift(result.marbles, result.track)
-        return
-      } else if (!midShift2WarningSent && progress >= shiftTriggerProgress2 - 0.08f) {
-        midShift2WarningSent = true
-        showShiftWarning = true
-      } else if (!midShift2Triggered && progress >= shiftTriggerProgress2) {
-        midShift2Triggered = true
-        showShiftWarning = false
-        triggerInlineMidRaceShift(result.marbles, result.track)
-        return
-      }
+    // Track changes happen ONLY when a marble hits a Change Track trap!
+    if (isRacing && result.winnerMarbleId == null && result.trackShiftTriggered) {
+      triggerInlineMidRaceShift(result.marbles, result.track)
+      return
     }
+    val showShiftWarning = false
 
     // Live odds recalculation during race every 0.55s
     var updatedMarbles = result.marbles
@@ -619,18 +607,62 @@ class MarbleRushViewModel(application: Application) : AndroidViewModel(applicati
       updatedOddsVersion++
     }
 
-    // Handle finish! Strictly 1 winner.
+    // Handle finish! Strictly 1 winner (or top winner takes the pot in Multiplayer).
     if (isRacing && result.winnerMarbleId != null) {
       val winner = updatedMarbles.first { it.profile.id == result.winnerMarbleId }
       val bet = state.activeBet
-      val didBet = bet != null
-      val wonBet = bet != null && bet.marbleId == winner.profile.id
-      val payout = if (wonBet && bet != null) (bet.stake * bet.lockedOdds).roundToInt() else 0
-      val netDelta = when {
-        bet == null -> 0
-        wonBet -> payout - bet.stake
-        else -> -bet.stake
+      val isMultiplayer = state.gameMode == GameMode.MULTIPLAYER_ROOM && state.activeRoom != null
+      val finishRaceTime = if (winner.finishTime < Float.MAX_VALUE) winner.finishTime else nextElapsed
+      val activeNick = state.playerNickname
+
+      val potInfo: MultiplayerPotInfo?
+      val didBet: Boolean
+      val wonBet: Boolean
+      val payout: Int
+      val netDelta: Int
+
+      if (isMultiplayer) {
+        val room = state.activeRoom!!
+        val players = state.roomPlayers
+        val totalPot = players.sumOf { it.stake.toInt().coerceAtLeast(0) }
+        val rankByMarbleId = updatedMarbles.associate { it.profile.id to it.rank }
+        val contenders = players.filter { it.stake > 0L }.ifEmpty { players }
+        val bestRank = contenders.minOfOrNull { rankByMarbleId[it.selectedMarbleId.toInt()] ?: 11 } ?: 1
+        val topWinners = contenders.filter { (rankByMarbleId[it.selectedMarbleId.toInt()] ?: 11) == bestRank }
+        val sharePerWinner = if (topWinners.isNotEmpty() && totalPot > 0) totalPot / topWinners.size else 0
+        val myUid = state.signedInUserId
+        val iAmWinner = myUid != null && topWinners.any { it.userId == myUid }
+        didBet = bet != null && bet.stake > 0
+        wonBet = iAmWinner && totalPot > 0
+        payout = if (wonBet) sharePerWinner else 0
+        netDelta = payout - (bet?.stake ?: 0)
+        potInfo = MultiplayerPotInfo(
+          roomId = room.roomId,
+          totalPot = totalPot,
+          playerCount = players.size,
+          winnerNicknames = topWinners.map { it.nickname }.ifEmpty { listOf(activeNick) },
+          winnerMarbleRank = bestRank,
+          myPayout = payout,
+          iAmWinner = iAmWinner,
+          isSplitPot = topWinners.size > 1,
+        )
+        if (myUid != null && myUid == room.hostUserId) {
+          viewModelScope.launch {
+            multiplayerRepo.finishRace(room.roomId, winner.profile.id)
+          }
+        }
+      } else {
+        potInfo = null
+        didBet = bet != null
+        wonBet = bet != null && bet.marbleId == winner.profile.id
+        payout = if (wonBet && bet != null) (bet.stake * bet.lockedOdds).roundToInt() else 0
+        netDelta = when {
+          bet == null -> 0
+          wonBet -> payout - bet.stake
+          else -> -bet.stake
+        }
       }
+
       val newCoins = state.coins + payout
       val newStreak = if (wonBet) state.winStreak + 1 else if (didBet) 0 else state.winStreak
       val newBestWin = if (wonBet && payout > state.bestWin) payout else state.bestWin
@@ -638,8 +670,6 @@ class MarbleRushViewModel(application: Application) : AndroidViewModel(applicati
       val newTotalWins = state.totalWins + (if (wonBet) 1 else 0)
 
       val betMarbleName = bet?.let { b -> MARBLE_ROSTER.firstOrNull { it.id == b.marbleId }?.shortName }
-      val finishRaceTime = if (winner.finishTime < Float.MAX_VALUE) winner.finishTime else nextElapsed
-      val activeNick = state.playerNickname
       val existingRec = state.playerRecords.firstOrNull { it.nickname.equals(activeNick, ignoreCase = true) }
       val prevBestTime = existingRec?.fastestRaceTimeSec
       val prevHighScore = existingRec?.highScoreCoins ?: STARTING_COINS
@@ -679,11 +709,20 @@ class MarbleRushViewModel(application: Application) : AndroidViewModel(applicati
         netDelta = netDelta,
         balanceAfter = newCoins,
         timestampMs = SystemClock.elapsedRealtime(),
+        potInfo = potInfo,
       )
 
       if (wonBet) {
         sound.playWinFanfare()
-        showCoinBanner(payout, if (isNewHighScore) "NEW HIGHSCORE!" else "WIN PAYOUT!")
+        showCoinBanner(
+          payout,
+          when {
+            potInfo != null && potInfo.isSplitPot -> "SPLIT POT WIN!"
+            potInfo != null -> "WINNER TAKES POT!"
+            isNewHighScore -> "NEW HIGHSCORE!"
+            else -> "WIN PAYOUT!"
+          },
+        )
       } else if (didBet) {
         sound.playLoseTone()
       } else {
@@ -748,13 +787,13 @@ class MarbleRushViewModel(application: Application) : AndroidViewModel(applicati
   }
 
   private fun triggerInlineMidRaceShift(marbles: List<MarbleState>, currentTrack: TrackData) {
-    val nextLayout = TrackGenerator.pickNextLayout(currentTrack.layoutType, rng)
+    val nextLayout = TrackGenerator.pickNextLayout(currentTrack.layoutType, raceRng)
     val nextTrack = TrackGenerator.generateTrack(
       layoutType = nextLayout,
-      seed = rng.nextLong(),
+      seed = raceRng.nextLong(),
       existingMarbles = marbles,
     )
-    val updatedMarbles = TrackGenerator.recalculateOdds(marbles, nextTrack, isPreRace = false, rng = rng)
+    val updatedMarbles = TrackGenerator.recalculateOdds(marbles, nextTrack, isPreRace = false, rng = raceRng)
     raceShiftCount++
     sound.playTrackShift()
     _uiState.update { s ->
@@ -835,20 +874,345 @@ class MarbleRushViewModel(application: Application) : AndroidViewModel(applicati
         startPreRaceShiftTimer()
       }
       RacePhase.FINISHED -> {
-        nextRace()
+        if (state.gameMode == GameMode.SOLO) {
+          nextRace()
+        }
       }
       RacePhase.BETTING, RacePhase.RACING -> Unit
     }
   }
 
+  fun enterSoloMode() {
+    raceRng = rng
+    lastLaunchedRoomSeed = null
+    _uiState.update { it.copy(gameMode = GameMode.SOLO) }
+    if (_uiState.value.phase == RacePhase.FINISHED) {
+      nextRace()
+    }
+  }
+
+  // --- Multiplayer Pot Rooms (Up to 10 Players, Winner Takes The Pot) ---
+
+  fun startLobbyObservers() {
+    val uid = _uiState.value.signedInUserId ?: return
+    if (uid.isBlank()) return
+    if (openRoomsJob?.isActive != true) {
+      openRoomsJob = viewModelScope.launch {
+        multiplayerRepo.observeOpenRooms().collect { rooms ->
+          _uiState.update { it.copy(openRooms = rooms) }
+        }
+      }
+    }
+    if (myRoomsJob?.isActive != true) {
+      myRoomsJob = viewModelScope.launch {
+        multiplayerRepo.observeMyRooms().collect { rooms ->
+          _uiState.update { it.copy(myRooms = rooms) }
+        }
+      }
+    }
+  }
+
+  fun stopLobbyObservers() {
+    openRoomsJob?.cancel()
+    openRoomsJob = null
+    myRoomsJob?.cancel()
+    myRoomsJob = null
+  }
+
+  private fun stopActiveRoomObservers() {
+    activeRoomJob?.cancel()
+    activeRoomJob = null
+    roomPlayersJob?.cancel()
+    roomPlayersJob = null
+  }
+
+  private fun observeActiveRoom(roomId: String) {
+    stopActiveRoomObservers()
+    activeRoomJob = viewModelScope.launch {
+      multiplayerRepo.observeRoom(roomId).collect { room ->
+        if (room == null) {
+          _uiState.update {
+            it.copy(
+              activeRoom = null,
+              activeRoomId = null,
+              roomPlayers = emptyList(),
+              multiplayerError = "Room closed by host.",
+            )
+          }
+          stopActiveRoomObservers()
+          return@collect
+        }
+        val prevRoom = _uiState.value.activeRoom
+        _uiState.update { it.copy(activeRoom = room, activeRoomId = room.roomId) }
+
+        // Synchronize race launch for EVERY player in the room when host starts!
+        if (room.resolvedStatus() == RoomStatus.RACING && lastLaunchedRoomSeed != room.trackSeed) {
+          lastLaunchedRoomSeed = room.trackSeed
+          launchMultiplayerRace(room)
+        } else if (room.resolvedStatus() == RoomStatus.WAITING && prevRoom?.resolvedStatus() != RoomStatus.WAITING) {
+          lastLaunchedRoomSeed = null
+        }
+      }
+    }
+    roomPlayersJob = viewModelScope.launch {
+      multiplayerRepo.observeRoomPlayers(roomId).collect { players ->
+        val myUid = _uiState.value.signedInUserId
+        val me = players.firstOrNull { it.userId == myUid }
+        _uiState.update { s ->
+          s.copy(
+            roomPlayers = players,
+            multiplayerDraftMarbleId = if (me != null && me.ready) me.selectedMarbleId.toInt() else s.multiplayerDraftMarbleId,
+            multiplayerDraftStake = if (me != null && me.ready) me.stake.toInt() else s.multiplayerDraftStake,
+          )
+        }
+      }
+    }
+  }
+
+  fun setMultiplayerDraftLayout(layout: TrackLayoutType) {
+    sound.playChipSelect()
+    _uiState.update { it.copy(multiplayerSelectedLayout = layout) }
+  }
+
+  fun setMultiplayerDraftMarble(marbleId: Int) {
+    sound.playChipSelect()
+    _uiState.update { it.copy(multiplayerDraftMarbleId = marbleId.coerceIn(1, 10)) }
+  }
+
+  fun setMultiplayerDraftStake(stake: Int) {
+    sound.playCoinTick()
+    _uiState.update { state ->
+      state.copy(multiplayerDraftStake = stake.coerceIn(0, state.coins))
+    }
+  }
+
+  fun clearMultiplayerError() {
+    _uiState.update { it.copy(multiplayerError = null) }
+  }
+
+  fun createMultiplayerRoom(layout: TrackLayoutType = _uiState.value.multiplayerSelectedLayout) {
+    val state = _uiState.value
+    if (state.signedInUserId.isNullOrBlank()) {
+      _uiState.update { it.copy(multiplayerError = "Sign in with Google first.") }
+      return
+    }
+    sound.playChipSelect()
+    _uiState.update { it.copy(multiplayerBusy = true, multiplayerError = null) }
+    viewModelScope.launch {
+      multiplayerRepo.createRoomWithNickname(
+        trackLayout = layout,
+        nickname = state.playerNickname,
+        maxPlayers = MultiplayerRepository.MAX_ROOM_PLAYERS,
+      ).onSuccess { room ->
+        lastLaunchedRoomSeed = null
+        _uiState.update {
+          it.copy(
+            multiplayerBusy = false,
+            activeRoom = room,
+            activeRoomId = room.roomId,
+            gameMode = GameMode.MULTIPLAYER_ROOM,
+            multiplayerDraftStake = 100.coerceAtMost(it.coins),
+          )
+        }
+        observeActiveRoom(room.roomId)
+      }.onFailure { err ->
+        _uiState.update {
+          it.copy(multiplayerBusy = false, multiplayerError = err.message ?: "Could not create room.")
+        }
+      }
+    }
+  }
+
+  fun joinMultiplayerRoom(roomCode: String) {
+    val state = _uiState.value
+    if (state.signedInUserId.isNullOrBlank()) {
+      _uiState.update { it.copy(multiplayerError = "Sign in with Google first.") }
+      return
+    }
+    sound.playChipSelect()
+    _uiState.update { it.copy(multiplayerBusy = true, multiplayerError = null) }
+    viewModelScope.launch {
+      multiplayerRepo.joinRoom(roomCode, state.playerNickname)
+        .onSuccess { room ->
+          lastLaunchedRoomSeed = null
+          _uiState.update {
+            it.copy(
+              multiplayerBusy = false,
+              activeRoom = room,
+              activeRoomId = room.roomId,
+              gameMode = GameMode.MULTIPLAYER_ROOM,
+              multiplayerDraftStake = 100.coerceAtMost(it.coins),
+            )
+          }
+          observeActiveRoom(room.roomId)
+        }.onFailure { err ->
+          _uiState.update {
+            it.copy(multiplayerBusy = false, multiplayerError = err.message ?: "Could not join room.")
+          }
+        }
+    }
+  }
+
+  fun leaveMultiplayerRoom() {
+    val roomId = _uiState.value.activeRoomId ?: return
+    sound.playChipSelect()
+    stopActiveRoomObservers()
+    lastLaunchedRoomSeed = null
+    _uiState.update {
+      it.copy(
+        activeRoom = null,
+        activeRoomId = null,
+        roomPlayers = emptyList(),
+        gameMode = GameMode.SOLO,
+      )
+    }
+    raceRng = rng
+    viewModelScope.launch {
+      multiplayerRepo.leaveRoom(roomId)
+    }
+  }
+
+  fun toggleMultiplayerReady() {
+    val state = _uiState.value
+    val roomId = state.activeRoomId ?: return
+    val myUid = state.signedInUserId ?: return
+    val me = state.roomPlayers.firstOrNull { it.userId == myUid }
+    val nextReady = !(me?.ready ?: false)
+    val stakeToLock = state.multiplayerDraftStake.coerceIn(0, state.coins)
+    sound.playChipSelect()
+    _uiState.update { it.copy(multiplayerBusy = true, multiplayerError = null) }
+    viewModelScope.launch {
+      multiplayerRepo.submitBetAndReadyWithNickname(
+        roomId = roomId,
+        nickname = state.playerNickname,
+        marbleId = state.multiplayerDraftMarbleId,
+        stake = stakeToLock,
+        ready = nextReady,
+      ).onSuccess {
+        _uiState.update { it.copy(multiplayerBusy = false) }
+      }.onFailure { err ->
+        _uiState.update {
+          it.copy(multiplayerBusy = false, multiplayerError = err.message ?: "Could not lock wager.")
+        }
+      }
+    }
+  }
+
+  fun hostStartMultiplayerRace() {
+    val state = _uiState.value
+    val room = state.activeRoom ?: return
+    if (state.signedInUserId != room.hostUserId) return
+    sound.playChipSelect()
+    _uiState.update { it.copy(multiplayerBusy = true, multiplayerError = null) }
+    viewModelScope.launch {
+      // Auto-lock host's draft bet if host tapped Start without toggling Ready first
+      val me = state.roomPlayers.firstOrNull { it.userId == state.signedInUserId }
+      if (me != null && !me.ready) {
+        multiplayerRepo.submitBetAndReadyWithNickname(
+          roomId = room.roomId,
+          nickname = state.playerNickname,
+          marbleId = state.multiplayerDraftMarbleId,
+          stake = state.multiplayerDraftStake.coerceIn(0, state.coins),
+          ready = true,
+        )
+      }
+      multiplayerRepo.startRace(room.roomId)
+        .onSuccess {
+          _uiState.update { it.copy(multiplayerBusy = false) }
+        }
+        .onFailure { err ->
+          _uiState.update {
+            it.copy(multiplayerBusy = false, multiplayerError = err.message ?: "Could not start race.")
+          }
+        }
+    }
+  }
+
+  fun hostNextMultiplayerRound() {
+    val state = _uiState.value
+    val room = state.activeRoom ?: return
+    if (state.signedInUserId != room.hostUserId) return
+    sound.playChipSelect()
+    lastLaunchedRoomSeed = null
+    val nextLayout = TrackGenerator.pickNextLayout(room.resolvedTrackLayout(), rng)
+    viewModelScope.launch {
+      multiplayerRepo.resetRoomForNextRound(room.roomId, nextLayout)
+      // Reset host player's ready state so everyone can re-bet cleanly
+      multiplayerRepo.submitBetAndReadyWithNickname(
+        roomId = room.roomId,
+        nickname = state.playerNickname,
+        marbleId = state.multiplayerDraftMarbleId,
+        stake = state.multiplayerDraftStake.coerceIn(0, state.coins),
+        ready = false,
+      )
+    }
+  }
+
+  private fun launchMultiplayerRace(room: com.example.game.multiplayer.MultiplayerRoomDoc) {
+    val spec = RaceSeedSpec(
+      roomId = room.roomId,
+      trackLayout = room.resolvedTrackLayout(),
+      trackSeed = room.trackSeed,
+    )
+    loadDeterministicRace(spec)
+    val state = _uiState.value
+    val myPlayer = state.roomPlayers.firstOrNull { it.userId == state.signedInUserId }
+    val pickedId = myPlayer?.selectedMarbleId?.toInt() ?: state.multiplayerDraftMarbleId
+    val stake = (myPlayer?.stake?.toInt() ?: 0).coerceIn(0, state.coins)
+    val betMarble = _uiState.value.marbles.firstOrNull { it.profile.id == pickedId }
+    val betSlip = if (stake > 0 && betMarble != null) {
+      BetSlip(
+        marbleId = pickedId,
+        stake = stake,
+        lockedOdds = betMarble.oddsMultiplier,
+        isLocked = true,
+      )
+    } else {
+      null
+    }
+    val updatedCoins = if (betSlip != null) state.coins - betSlip.stake else state.coins
+    if (betSlip != null) {
+      showCoinBanner(-betSlip.stake, "POT WAGER LOCKED")
+    }
+
+    _uiState.update { s ->
+      val updated = s.copy(
+        phase = RacePhase.COUNTDOWN,
+        coins = updatedCoins,
+        selectedMarbleId = pickedId,
+        activeBet = betSlip,
+        countdownNumber = 3,
+        multiplayerStartSignal = System.currentTimeMillis(),
+      )
+      persistCurrentState(updated)
+      updated
+    }
+
+    countdownJob?.cancel()
+    countdownJob = viewModelScope.launch {
+      sound.playCountdownBeep(isGo = false)
+      delay(650L)
+      _uiState.update { it.copy(countdownNumber = 2) }
+      sound.playCountdownBeep(isGo = false)
+      delay(650L)
+      _uiState.update { it.copy(countdownNumber = 1) }
+      sound.playCountdownBeep(isGo = false)
+      delay(650L)
+      _uiState.update { it.copy(countdownNumber = 0, phase = RacePhase.RACING) }
+      sound.playCountdownBeep(isGo = true)
+      sound.playGateDrop()
+    }
+  }
+
   /**
-   * Deterministic race loader reserved for future multiplayer rooms so all peers
+   * Deterministic race loader reserved for multiplayer rooms so all peers
    * generate identical layouts, hazards, boosts, starting lanes, and shift timings.
    */
   fun loadDeterministicRace(spec: RaceSeedSpec) {
     preRaceShiftJob?.cancel()
     countdownJob?.cancel()
     val seededRng = Random(spec.trackSeed)
+    raceRng = seededRng
     val track = TrackGenerator.generateTrack(spec.trackLayout, spec.trackSeed)
     val marbles = TrackGenerator.createStartingMarbles(track, seededRng)
     shiftTriggerProgress1 = spec.shiftTriggerProgress1.coerceIn(0.22f, 0.48f)
@@ -903,6 +1267,8 @@ class MarbleRushViewModel(application: Application) : AndroidViewModel(applicati
     countdownJob?.cancel()
     bannerClearJob?.cancel()
     leaderboardJob?.cancel()
+    stopLobbyObservers()
+    stopActiveRoomObservers()
     aiScoutJob?.cancel()
     aiRecapJob?.cancel()
     sound.release()

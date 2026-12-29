@@ -800,6 +800,85 @@ private fun DrawScope.drawTrap(trap: TrapZone, time: Float, extraBloom: Boolean 
         center = Offset(cx, cy),
       )
     }
+
+    TrapType.TRACK_SHIFT -> {
+      val armed = trap.cooldownTimer <= 0f
+      val alphaScale = if (armed) 1f else 0.35f
+      val primary = if (flash > 0.2f) Color.White else ShiftViolet
+      val secondary = if (flash > 0.2f) Color.White else ElectricCyan
+
+      if (extraBloom && armed) {
+        drawCircle(
+          color = primary.copy(alpha = 0.16f + pulse * 0.14f + flash * 0.25f),
+          radius = r + 16f,
+          center = Offset(cx, cy),
+        )
+      }
+      drawCircle(
+        brush = Brush.radialGradient(
+          colors = listOf(
+            secondary.copy(alpha = 0.36f * alphaScale),
+            primary.copy(alpha = 0.28f * alphaScale),
+            Color.Transparent,
+          ),
+          center = Offset(cx, cy),
+          radius = r,
+        ),
+        radius = r,
+        center = Offset(cx, cy),
+      )
+      // Outer counter-rotating portal arcs
+      withTransform({
+        translate(cx, cy)
+        rotate(degrees = (time * 110f + trap.pulseOffset * 50f), pivot = Offset.Zero)
+      }) {
+        for (k in 0..2) {
+          drawArc(
+            color = secondary.copy(alpha = 0.88f * alphaScale),
+            startAngle = k * 120f,
+            sweepAngle = 76f,
+            useCenter = false,
+            topLeft = Offset(-r * 0.86f, -r * 0.86f),
+            size = Size(r * 1.72f, r * 1.72f),
+            style = Stroke(width = 5.5f, cap = StrokeCap.Round),
+          )
+        }
+      }
+      withTransform({
+        translate(cx, cy)
+        rotate(degrees = -(time * 140f + trap.pulseOffset * 35f), pivot = Offset.Zero)
+      }) {
+        for (k in 0..1) {
+          drawArc(
+            color = primary.copy(alpha = 0.92f * alphaScale),
+            startAngle = k * 180f,
+            sweepAngle = 110f,
+            useCenter = false,
+            topLeft = Offset(-r * 0.54f, -r * 0.54f),
+            size = Size(r * 1.08f, r * 1.08f),
+            style = Stroke(width = 5f, cap = StrokeCap.Round),
+          )
+        }
+      }
+      // Center pulsing diamond glyph (signals "change track!")
+      val d = 13f + pulse * 4f
+      val diamond = Path().apply {
+        moveTo(cx, cy - d)
+        lineTo(cx + d, cy)
+        lineTo(cx, cy + d)
+        lineTo(cx - d, cy)
+        close()
+      }
+      drawPath(
+        path = diamond,
+        color = GoldBright.copy(alpha = 0.92f * alphaScale),
+      )
+      drawPath(
+        path = diamond,
+        color = Color.White.copy(alpha = 0.85f * alphaScale),
+        style = Stroke(width = 2.5f),
+      )
+    }
   }
 }
 
