@@ -61,10 +61,10 @@ fun OpeningScene(
   val titleScale = remember { Animatable(0.86f) }
   val lineWidthProgress = remember { Animatable(0f) }
   val screenAlpha = remember { Animatable(1f) }
-  var hasFinished = remember { false }
+  val finishedRef = remember { booleanArrayOf(false) }
   val finishOnce: () -> Unit = {
-    if (!hasFinished) {
-      hasFinished = true
+    if (!finishedRef[0]) {
+      finishedRef[0] = true
       onFinished()
     }
   }

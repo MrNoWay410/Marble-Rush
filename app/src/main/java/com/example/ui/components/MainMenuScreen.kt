@@ -46,8 +46,14 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.animation.core.Animatable
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -93,6 +99,16 @@ fun MainMenuScreen(
   onQuit: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
+  val entranceAlpha = remember { Animatable(0f) }
+  var menuInteractive by remember { mutableStateOf(false) }
+  LaunchedEffect(Unit) {
+    entranceAlpha.animateTo(1f, animationSpec = tween(durationMillis = 260))
+  }
+  LaunchedEffect(Unit) {
+    delay(350L)
+    menuInteractive = true
+  }
+
   val pulse = rememberInfiniteTransition(label = "menu_pulse")
   val crestScale by pulse.animateFloat(
     initialValue = 0.97f,
@@ -107,6 +123,7 @@ fun MainMenuScreen(
   Box(
     modifier = modifier
       .fillMaxSize()
+      .graphicsLayer { alpha = entranceAlpha.value }
       .padding(horizontal = 18.dp, vertical = 10.dp)
       .testTag("main_menu_screen"),
     contentAlignment = Alignment.Center,
@@ -268,7 +285,7 @@ fun MainMenuScreen(
 
       // Primary Hero CTA: GO RACE
       Button(
-        onClick = onGoRace,
+        onClick = { if (menuInteractive) onGoRace() },
         colors = ButtonDefaults.buttonColors(
           containerColor = GoldAccent,
           contentColor = ArenaVoid,
@@ -298,7 +315,7 @@ fun MainMenuScreen(
 
       // Secondary Hero CTA: MULTIPLAYER (Up to 10 Players · Winner Takes Pot)
       Surface(
-        onClick = onOpenMultiplayer,
+        onClick = { if (menuInteractive) onOpenMultiplayer() },
         shape = RoundedCornerShape(16.dp),
         color = ArenaSurface.copy(alpha = 0.92f),
         border = BorderStroke(1.5.dp, ElectricCyan.copy(alpha = 0.7f)),

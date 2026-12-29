@@ -28,7 +28,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -87,15 +86,12 @@ fun MarbleRushScreen(
   val haptics = LocalHapticFeedback.current
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
-  var destinationName by rememberSaveable { mutableStateOf(AppDestination.OPENING.name) }
-  val destination = remember(destinationName) {
-    AppDestination.entries.firstOrNull { it.name == destinationName } ?: AppDestination.OPENING
-  }
-  val setDestination: (AppDestination) -> Unit = { destinationName = it.name }
+  var destination by remember { mutableStateOf(AppDestination.OPENING) }
+  val setDestination: (AppDestination) -> Unit = { destination = it }
   var showAboutDialog by remember { mutableStateOf(false) }
   var showLeaveMatchDialog by remember { mutableStateOf(false) }
   var historyInitialTab by remember { mutableStateOf(0) }
-  var handledStartSignal by remember { mutableStateOf(0L) }
+  var handledStartSignal by remember { mutableStateOf(state.multiplayerStartSignal) }
 
   // Sync device max refresh rate & active preferred Hz (60 / 90 / 120Hz)
   LaunchedEffect(maxDisplayHz) {
@@ -141,10 +137,12 @@ fun MarbleRushScreen(
   }
 
   // Jump all players in the room straight into the live race when the host starts it
-  LaunchedEffect(state.multiplayerStartSignal) {
-    if (state.multiplayerStartSignal > handledStartSignal) {
+  LaunchedEffect(state.multiplayerStartSignal, destination) {
+    if (destination == AppDestination.MULTIPLAYER && state.multiplayerStartSignal > handledStartSignal) {
       handledStartSignal = state.multiplayerStartSignal
       setDestination(AppDestination.RACE)
+    } else if (state.multiplayerStartSignal > handledStartSignal && destination != AppDestination.MULTIPLAYER) {
+      handledStartSignal = state.multiplayerStartSignal
     }
   }
 
