@@ -485,44 +485,94 @@ fun RaceResultOverlay(
                 }
               }
             }
+          } else if (currentCoins <= 0) {
+            Column(
+              modifier = Modifier.fillMaxWidth(),
+              verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              OutlinedButton(
+                onClick = onRefillCoins,
+                border = BorderStroke(1.5.dp, WinEmerald),
+                shape = RoundedCornerShape(14.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp),
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .height(48.dp)
+                  .testTag("result_refill_button"),
+              ) {
+                Icon(Icons.Rounded.Refresh, contentDescription = null, tint = WinEmerald, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(
+                  text = stringResource(R.string.refill_coins),
+                  style = MaterialTheme.typography.labelLarge.copy(color = WinEmerald),
+                  maxLines = 1,
+                )
+              }
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+              ) {
+                if (onBackToMenu != null) {
+                  OutlinedButton(
+                    onClick = onBackToMenu,
+                    border = BorderStroke(1.5.dp, ArenaOutline),
+                    shape = RoundedCornerShape(14.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp),
+                    modifier = Modifier
+                      .weight(1f)
+                      .height(50.dp)
+                      .testTag("result_menu_button"),
+                  ) {
+                    Icon(Icons.Rounded.Home, contentDescription = null, tint = TextPrimary, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(5.dp))
+                    Text(
+                      text = stringResource(R.string.menu_short),
+                      style = MaterialTheme.typography.labelLarge.copy(color = TextPrimary),
+                      maxLines = 1,
+                      softWrap = false,
+                    )
+                  }
+                }
+                Button(
+                  onClick = onNextRace,
+                  colors = ButtonDefaults.buttonColors(containerColor = GoldAccent, contentColor = ArenaVoid),
+                  shape = RoundedCornerShape(14.dp),
+                  contentPadding = PaddingValues(horizontal = 12.dp),
+                  modifier = Modifier
+                    .weight(if (onBackToMenu != null) 1.35f else 1f)
+                    .height(50.dp)
+                    .testTag("next_race_button"),
+                ) {
+                  Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(22.dp))
+                  Spacer(Modifier.width(4.dp))
+                  Text(
+                    text = stringResource(R.string.next_race),
+                    style = MaterialTheme.typography.titleLarge.copy(fontSize = 15.sp),
+                    maxLines = 1,
+                    softWrap = false,
+                  )
+                }
+              }
+            }
           } else {
             if (onBackToMenu != null) {
               OutlinedButton(
                 onClick = onBackToMenu,
                 border = BorderStroke(1.5.dp, ArenaOutline),
                 shape = RoundedCornerShape(14.dp),
-                contentPadding = PaddingValues(horizontal = 12.dp),
+                contentPadding = PaddingValues(horizontal = 10.dp),
                 modifier = Modifier
-                  .weight(0.9f)
+                  .weight(1f)
                   .height(50.dp)
                   .testTag("result_menu_button"),
               ) {
                 Icon(Icons.Rounded.Home, contentDescription = null, tint = TextPrimary, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(4.dp))
+                Spacer(Modifier.width(5.dp))
                 Text(
                   text = stringResource(R.string.menu_short),
                   style = MaterialTheme.typography.labelLarge.copy(color = TextPrimary),
                   maxLines = 1,
-                )
-              }
-            }
-            if (currentCoins <= 0) {
-              OutlinedButton(
-                onClick = onRefillCoins,
-                border = BorderStroke(1.5.dp, WinEmerald),
-                shape = RoundedCornerShape(14.dp),
-                contentPadding = PaddingValues(horizontal = 10.dp),
-                modifier = Modifier
-                  .weight(0.9f)
-                  .height(50.dp)
-                  .testTag("result_refill_button"),
-              ) {
-                Icon(Icons.Rounded.Refresh, contentDescription = null, tint = WinEmerald, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(4.dp))
-                Text(
-                  text = "FLIP",
-                  style = MaterialTheme.typography.labelLarge.copy(color = WinEmerald),
-                  maxLines = 1,
+                  softWrap = false,
                 )
               }
             }
@@ -532,7 +582,7 @@ fun RaceResultOverlay(
               shape = RoundedCornerShape(14.dp),
               contentPadding = PaddingValues(horizontal = 12.dp),
               modifier = Modifier
-                .weight(if (currentCoins <= 0 || onBackToMenu != null) 1.35f else 1f)
+                .weight(if (onBackToMenu != null) 1.35f else 1f)
                 .height(50.dp)
                 .testTag("next_race_button"),
             ) {
@@ -542,6 +592,7 @@ fun RaceResultOverlay(
                 text = stringResource(R.string.next_race),
                 style = MaterialTheme.typography.titleLarge.copy(fontSize = 15.sp),
                 maxLines = 1,
+                softWrap = false,
               )
             }
           }
