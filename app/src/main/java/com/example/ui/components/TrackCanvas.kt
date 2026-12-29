@@ -33,9 +33,12 @@ import com.example.game.MarbleState
 import com.example.game.Peg
 import com.example.game.RacePhase
 import com.example.game.START_LINE_Y
+import com.example.game.SpinningWheel
 import com.example.game.TRACK_WORLD_LENGTH
 import com.example.game.TRACK_WORLD_WIDTH
 import com.example.game.TrackBarrier
+import com.example.game.TrapType
+import com.example.game.TrapZone
 import com.example.ui.theme.BombAmber
 import com.example.ui.theme.BombCrimson
 import com.example.ui.theme.ChakraPetchFamily
@@ -313,12 +316,26 @@ fun TrackCanvas(
         }
       }
 
+      // 6b. Trap Zones (slow vortex fields & kinetic snap traps)
+      for (trap in track.traps) {
+        if (trap.y + trap.radius >= minVisY && trap.y - trap.radius <= maxVisY) {
+          drawTrap(trap, state.timeSeconds, extraBloom = state.graphicsQuality.extraBloom)
+        }
+      }
+
       // 7. Track Barriers / Chicanes
       for (bar in track.barriers) {
         val maxB = maxOf(bar.y1, bar.y2)
         val minB = minOf(bar.y1, bar.y2)
         if (maxB >= minVisY && minB <= maxVisY) {
           drawBarrier(bar, track.layoutType.accentColor)
+        }
+      }
+
+      // 7b. Rotating Spinning Wheels
+      for (wheel in track.spinningWheels) {
+        if (wheel.y + wheel.radius >= minVisY && wheel.y - wheel.radius <= maxVisY) {
+          drawSpinningWheel(wheel, track.layoutType.accentColor, extraBloom = state.graphicsQuality.extraBloom)
         }
       }
 
@@ -637,6 +654,247 @@ private fun DrawScope.drawBomb(bomb: HazardBomb, time: Float) {
     radius = bomb.radius,
     center = Offset(bomb.x, bomb.y),
     style = Stroke(width = 3.5f),
+  )
+}
+
+private fun DrawScope.drawTrap(trap: TrapZone, time: Float, extraBloom: Boolean = true) {
+  val cx = trap.x
+  val cy = trap.y
+  val r = trap.radius
+  val pulse = 0.5f + 0.5f * sin(time * 4.8f + trap.pulseOffset)
+  val flash = trap.triggerFlash
+
+  when (trap.type) {
+    TrapType.SLOW_FIELD -> {
+      val baseColor = if (flash > 0.2f) Color(0xFFD8B4FE) else ShiftViolet
+      if (extraBloom) {
+        drawCircle(
+          color = baseColor.copy(alpha = 0.14f + flash * 0.18f),
+          radius = r + 14f,
+          center = Offset(cx, cy),
+        )
+      }
+      drawCircle(
+        brush = Brush.radialGradient(
+          colors = listOf(
+            baseColor.copy(alpha = 0.38f + flash * 0.28f),
+            Color(0xFF2E1065).copy(alpha = 0.55f),
+            Color.Transparent,
+          ),
+          center = Offset(cx, cy),
+          radius = r,
+        ),
+        radius = r,
+        center = Offset(cx, cy),
+      )
+      // Swirling vortex arcs
+      withTransform({
+        translate(cx, cy)
+        rotate(degrees = (time * 85f + trap.pulseOffset * 40f), pivot = Offset.Zero)
+      }) {
+        for (k in 0..2) {
+          val start = k * 120f
+          drawArc(
+            color = baseColor.copy(alpha = 0.72f),
+            startAngle = start,
+            sweepAngle = 72f,
+            useCenter = false,
+            topLeft = Offset(-r * 0.72f, -r * 0.72f),
+            size = Size(r * 1.44f, r * 1.44f),
+            style = Stroke(width = 5f, cap = StrokeCap.Round),
+          )
+          drawArc(
+            color = Color(0xFFF0ABFC).copy(alpha = 0.6f),
+            startAngle = start + 35f,
+            sweepAngle = 55f,
+            useCenter = false,
+            topLeft = Offset(-r * 0.42f, -r * 0.42f),
+            size = Size(r * 0.84f, r * 0.84f),
+            style = Stroke(width = 4f, cap = StrokeCap.Round),
+          )
+        }
+      }
+      // Subtle rim
+      drawCircle(
+        color = baseColor.copy(alpha = 0.55f + pulse * 0.25f),
+        radius = r,
+        center = Offset(cx, cy),
+        style = Stroke(width = 3f),
+      )
+      // Inner crosshair marker
+      drawLine(
+        color = Color(0xFFF0ABFC).copy(alpha = 0.55f),
+        start = Offset(cx - 12f, cy),
+        end = Offset(cx + 12f, cy),
+        strokeWidth = 3f,
+        cap = StrokeCap.Round,
+      )
+      drawLine(
+        color = Color(0xFFF0ABFC).copy(alpha = 0.55f),
+        start = Offset(cx, cy - 12f),
+        end = Offset(cx, cy + 12f),
+        strokeWidth = 3f,
+        cap = StrokeCap.Round,
+      )
+    }
+
+    TrapType.SNAP_BOUNCE -> {
+      val armed = trap.cooldownTimer <= 0f
+      val alphaScale = if (armed) 1f else 0.42f
+      val trimColor = if (flash > 0.2f) Color.White else if (armed) BombAmber else Color(0xFF94A3B8)
+      val bodyColor = if (armed) BombCrimson else Color(0xFF475569)
+
+      if (extraBloom && armed) {
+        drawCircle(
+          color = bodyColor.copy(alpha = 0.14f + pulse * 0.12f + flash * 0.25f),
+          radius = r + 12f,
+          center = Offset(cx, cy),
+        )
+      }
+
+      // Octagonal snare ring
+      val sides = 8
+      val octPath = Path().apply {
+        for (i in 0 until sides) {
+          val ang = (i * 2.0 * PI / sides + PI / 8.0).toFloat()
+          val px = cx + cos(ang) * r
+          val py = cy + sin(ang) * r
+          if (i == 0) moveTo(px, py) else lineTo(px, py)
+        }
+        close()
+      }
+      drawPath(
+        path = octPath,
+        color = Color(0xFF280D16).copy(alpha = 0.72f * alphaScale),
+      )
+      drawPath(
+        path = octPath,
+        color = bodyColor.copy(alpha = 0.85f * alphaScale),
+        style = Stroke(width = 5f),
+      )
+      // Saw teeth around perimeter
+      for (i in 0 until sides) {
+        val ang = (i * 2.0 * PI / sides).toFloat()
+        val x1 = cx + cos(ang) * (r - 12f)
+        val y1 = cy + sin(ang) * (r - 12f)
+        val x2 = cx + cos(ang) * (r + 4f)
+        val y2 = cy + sin(ang) * (r + 4f)
+        drawLine(
+          color = trimColor.copy(alpha = 0.85f * alphaScale),
+          start = Offset(x1, y1),
+          end = Offset(x2, y2),
+          strokeWidth = 5f,
+          cap = StrokeCap.Round,
+        )
+      }
+      // Pulsing center coil
+      drawCircle(
+        color = trimColor.copy(alpha = (0.65f + pulse * 0.35f) * alphaScale),
+        radius = 16f + pulse * 5f,
+        center = Offset(cx, cy),
+        style = Stroke(width = 4.5f),
+      )
+      drawCircle(
+        color = bodyColor.copy(alpha = 0.9f * alphaScale),
+        radius = 9f,
+        center = Offset(cx, cy),
+      )
+    }
+  }
+}
+
+private fun DrawScope.drawSpinningWheel(wheel: SpinningWheel, accent: Color, extraBloom: Boolean = true) {
+  val cx = wheel.x
+  val cy = wheel.y
+  val r = wheel.radius
+  val glowColor = if (wheel.hitGlow > 0.1f) Color.White else if (wheel.angularSpeedRad >= 0f) ElectricCyan else ShiftViolet
+
+  // Swept motion outer halo ring
+  if (extraBloom) {
+    drawCircle(
+      color = glowColor.copy(alpha = 0.12f + wheel.hitGlow * 0.22f),
+      radius = r + 10f,
+      center = Offset(cx, cy),
+    )
+  }
+  drawCircle(
+    color = accent.copy(alpha = 0.25f),
+    radius = r + 3f,
+    center = Offset(cx, cy),
+    style = Stroke(width = 3f),
+  )
+
+  // Rotating turbine blades
+  val twoPi = (2.0 * PI).toFloat()
+  for (k in 0 until wheel.bladeCount) {
+    val ang = wheel.angleRad + k * (twoPi / wheel.bladeCount)
+    val ex = cx + cos(ang) * r
+    val ey = cy + sin(ang) * r
+    // Drop shadow
+    drawLine(
+      color = Color.Black.copy(alpha = 0.42f),
+      start = Offset(cx, cy + 6f),
+      end = Offset(ex, ey + 6f),
+      strokeWidth = wheel.bladeThickness + 4f,
+      cap = StrokeCap.Round,
+    )
+    // Neon outer rim glow
+    drawLine(
+      color = glowColor.copy(alpha = 0.42f + wheel.hitGlow * 0.45f),
+      start = Offset(cx, cy),
+      end = Offset(ex, ey),
+      strokeWidth = wheel.bladeThickness + 8f,
+      cap = StrokeCap.Round,
+    )
+    // Brushed metal blade body
+    drawLine(
+      color = Color(0xFF334A72),
+      start = Offset(cx, cy),
+      end = Offset(ex, ey),
+      strokeWidth = wheel.bladeThickness,
+      cap = StrokeCap.Round,
+    )
+    // Crisp highlight edge
+    drawLine(
+      color = glowColor.copy(alpha = 0.92f),
+      start = Offset(cx, cy),
+      end = Offset(ex, ey),
+      strokeWidth = 4f,
+      cap = StrokeCap.Round,
+    )
+    // Glowing paddle tip cap
+    drawCircle(
+      color = if (wheel.hitGlow > 0.1f) Color.White else GoldBright,
+      radius = wheel.bladeThickness * 0.46f,
+      center = Offset(ex, ey),
+    )
+  }
+
+  // Central steel hub
+  drawCircle(
+    color = Color.Black.copy(alpha = 0.5f),
+    radius = 22f,
+    center = Offset(cx, cy + 5f),
+  )
+  drawCircle(
+    brush = Brush.radialGradient(
+      colors = listOf(Color(0xFFE2EEFF), Color(0xFF47608E), Color(0xFF1A253B)),
+      center = Offset(cx - 6f, cy - 6f),
+      radius = 28f,
+    ),
+    radius = 20f,
+    center = Offset(cx, cy),
+  )
+  drawCircle(
+    color = glowColor,
+    radius = 20f,
+    center = Offset(cx, cy),
+    style = Stroke(width = 3.5f),
+  )
+  drawCircle(
+    color = if (wheel.hitGlow > 0.1f) Color.White else accent,
+    radius = 7f,
+    center = Offset(cx, cy),
   )
 }
 

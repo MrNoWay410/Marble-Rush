@@ -30,13 +30,16 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.ArrowDropUp
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -58,6 +61,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.ai.AiScoutState
 import com.example.game.GameUiState
 import com.example.game.MarbleRushViewModel
 import com.example.game.MarbleState
@@ -87,6 +91,8 @@ fun BettingPanel(
   onAdjustStake: (Int) -> Unit,
   onMaxStake: () -> Unit,
   onManualShift: () -> Unit,
+  onRequestAiScout: () -> Unit,
+  onDismissAiScout: () -> Unit,
   onStartRace: () -> Unit,
   onRefillCoins: () -> Unit,
   isExpandedLayout: Boolean = false,
@@ -182,32 +188,72 @@ fun BettingPanel(
           }
         }
 
-        Surface(
-          onClick = onManualShift,
-          shape = RoundedCornerShape(12.dp),
-          color = ShiftViolet.copy(alpha = 0.16f),
-          border = BorderStroke(1.dp, ShiftViolet.copy(alpha = 0.6f)),
-          modifier = Modifier
-            .minimumInteractiveComponentSize()
-            .testTag("shift_track_button"),
+        Row(
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+          verticalAlignment = Alignment.CenterVertically,
         ) {
-          Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+          Surface(
+            onClick = onRequestAiScout,
+            shape = RoundedCornerShape(12.dp),
+            color = ElectricCyan.copy(alpha = 0.14f),
+            border = BorderStroke(1.dp, ElectricCyan.copy(alpha = 0.6f)),
+            modifier = Modifier
+              .minimumInteractiveComponentSize()
+              .testTag("ai_scout_button"),
           ) {
-            Icon(
-              imageVector = Icons.Rounded.Shuffle,
-              contentDescription = stringResource(R.string.shift_track),
-              tint = ShiftViolet,
-              modifier = Modifier.size(16.dp),
-            )
-            Text(
-              text = stringResource(R.string.shift_track),
-              style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.sp, color = ShiftViolet),
-            )
+            Row(
+              modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+              Icon(
+                imageVector = Icons.Rounded.AutoAwesome,
+                contentDescription = stringResource(R.string.ai_scout_button),
+                tint = ElectricCyan,
+                modifier = Modifier.size(15.dp),
+              )
+              Text(
+                text = stringResource(R.string.ai_scout_button),
+                style = MaterialTheme.typography.labelLarge.copy(fontSize = 11.sp, color = ElectricCyan),
+              )
+            }
+          }
+
+          Surface(
+            onClick = onManualShift,
+            shape = RoundedCornerShape(12.dp),
+            color = ShiftViolet.copy(alpha = 0.16f),
+            border = BorderStroke(1.dp, ShiftViolet.copy(alpha = 0.6f)),
+            modifier = Modifier
+              .minimumInteractiveComponentSize()
+              .testTag("shift_track_button"),
+          ) {
+            Row(
+              modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+              Icon(
+                imageVector = Icons.Rounded.Shuffle,
+                contentDescription = stringResource(R.string.shift_track),
+                tint = ShiftViolet,
+                modifier = Modifier.size(15.dp),
+              )
+              Text(
+                text = stringResource(R.string.shift_track),
+                style = MaterialTheme.typography.labelLarge.copy(fontSize = 11.sp, color = ShiftViolet),
+              )
+            }
           }
         }
+      }
+
+      if (state.aiScoutState != AiScoutState.Idle) {
+        AiScoutCard(
+          scoutState = state.aiScoutState,
+          onSelectPick = onSelectMarble,
+          onDismiss = onDismissAiScout,
+        )
       }
 
       // 2. Marble Odds Selector (2 rows x 5 on expanded, scrollable sleek row on compact)
@@ -579,5 +625,122 @@ private fun StakeChip(
       style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.sp, color = fg),
       maxLines = 1,
     )
+  }
+}
+
+@Composable
+private fun AiScoutCard(
+  scoutState: AiScoutState,
+  onSelectPick: (Int) -> Unit,
+  onDismiss: () -> Unit,
+) {
+  val borderColor = when (scoutState) {
+    is AiScoutState.Error -> LossCoral.copy(alpha = 0.7f)
+    is AiScoutState.Success -> ElectricCyan.copy(alpha = 0.7f)
+    else -> ElectricCyan.copy(alpha = 0.45f)
+  }
+  Row(
+    modifier = Modifier
+      .fillMaxWidth()
+      .clip(RoundedCornerShape(14.dp))
+      .background(ArenaVoid.copy(alpha = 0.85f))
+      .border(1.dp, borderColor, RoundedCornerShape(14.dp))
+      .padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp)
+      .testTag("ai_scout_card"),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(8.dp),
+  ) {
+    when (scoutState) {
+      AiScoutState.Idle -> Unit
+      AiScoutState.Loading -> {
+        CircularProgressIndicator(
+          modifier = Modifier.size(18.dp),
+          color = ElectricCyan,
+          strokeWidth = 2.dp,
+        )
+        Text(
+          text = stringResource(R.string.ai_scout_loading),
+          style = MaterialTheme.typography.labelMedium.copy(color = ElectricCyan),
+          modifier = Modifier.weight(1f),
+        )
+      }
+      is AiScoutState.Error -> {
+        Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = LossCoral, modifier = Modifier.size(18.dp))
+        Text(
+          text = scoutState.message,
+          style = MaterialTheme.typography.labelSmall.copy(color = LossCoral),
+          maxLines = 2,
+          overflow = TextOverflow.Ellipsis,
+          modifier = Modifier.weight(1f),
+        )
+      }
+      is AiScoutState.Success -> {
+        val pick = scoutState.pick
+        val badgeColor = when (pick.confidence) {
+          "HIGH" -> WinEmerald
+          "WILD" -> BombAmber
+          else -> ElectricCyan
+        }
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+          ) {
+            Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = ElectricCyan, modifier = Modifier.size(14.dp))
+            Text(
+              text = "${stringResource(R.string.ai_scout_title)} · ${pick.headline}",
+              style = MaterialTheme.typography.labelSmall.copy(color = GoldBright, fontWeight = FontWeight.Bold),
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+              text = pick.confidence,
+              style = MaterialTheme.typography.labelSmall.copy(
+                fontFamily = JetBrainsMonoFamily,
+                color = badgeColor,
+                fontSize = 9.sp,
+                fontWeight = FontWeight.Bold,
+              ),
+              modifier = Modifier
+                .clip(RoundedCornerShape(6.dp))
+                .background(badgeColor.copy(alpha = 0.16f))
+                .padding(horizontal = 5.dp, vertical = 1.dp),
+            )
+          }
+          Text(
+            text = pick.reasoning,
+            style = MaterialTheme.typography.labelSmall.copy(color = TextSecondary),
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+          )
+        }
+        Surface(
+          onClick = { onSelectPick(pick.marbleId) },
+          shape = RoundedCornerShape(10.dp),
+          color = ElectricCyan,
+          modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .testTag("ai_use_pick_button"),
+        ) {
+          Text(
+            text = stringResource(R.string.ai_use_pick_fmt, pick.marbleId),
+            style = MaterialTheme.typography.labelLarge.copy(fontSize = 11.sp, color = ArenaVoid),
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+          )
+        }
+      }
+    }
+
+    IconButton(
+      onClick = onDismiss,
+      modifier = Modifier.testTag("ai_scout_dismiss_button"),
+    ) {
+      Icon(
+        imageVector = Icons.Rounded.Close,
+        contentDescription = stringResource(R.string.ai_dismiss),
+        tint = TextMuted,
+        modifier = Modifier.size(16.dp),
+      )
+    }
   }
 }

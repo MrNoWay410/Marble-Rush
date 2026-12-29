@@ -37,6 +37,7 @@ import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.MonetizationOn
 import androidx.compose.material.icons.rounded.Person
@@ -93,6 +94,7 @@ fun TopGameBar(
   onOpenSettings: () -> Unit,
   onOpenHistory: () -> Unit,
   onEditNickname: () -> Unit,
+  onBackToMenu: (() -> Unit)? = null,
   modifier: Modifier = Modifier,
 ) {
   val animatedCoins by animateIntAsState(
@@ -112,7 +114,29 @@ fun TopGameBar(
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-      // Left: Brand + Tappable Player Nickname pill
+      // Left: Optional Back-to-Menu + Brand + Tappable Player Nickname pill
+      if (onBackToMenu != null) {
+        IconButton(
+          onClick = onBackToMenu,
+          modifier = Modifier.testTag("top_bar_menu_button"),
+        ) {
+          Box(
+            modifier = Modifier
+              .size(34.dp)
+              .clip(CircleShape)
+              .background(ArenaSurface.copy(alpha = 0.9f))
+              .border(1.2.dp, GoldAccent.copy(alpha = 0.7f), CircleShape),
+            contentAlignment = Alignment.Center,
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.Home,
+              contentDescription = stringResource(R.string.back_to_menu),
+              tint = GoldBright,
+              modifier = Modifier.size(19.dp),
+            )
+          }
+        }
+      }
       Column(modifier = Modifier.weight(1f)) {
         Text(
           text = stringResource(R.string.app_name).uppercase(),

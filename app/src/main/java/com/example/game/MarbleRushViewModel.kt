@@ -4,6 +4,9 @@ import android.app.Application
 import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.ai.AiRecapState
+import com.example.ai.AiScoutState
+import com.example.ai.GeminiRaceAnalyst
 import com.example.audio.SoundEngine
 import com.example.data.CloudSyncRepository
 import com.example.data.MarbleBankPrefs
@@ -28,6 +31,7 @@ import kotlin.random.Random
 class MarbleRushViewModel(application: Application) : AndroidViewModel(application) {
   private val prefs = MarbleBankPrefs(application)
   private val cloudRepo by lazy { CloudSyncRepository(application) }
+  private val aiAnalyst by lazy { GeminiRaceAnalyst() }
   private val sound = SoundEngine()
   private val rng = Random(System.currentTimeMillis())
 
@@ -38,6 +42,8 @@ class MarbleRushViewModel(application: Application) : AndroidViewModel(applicati
   private var countdownJob: Job? = null
   private var bannerClearJob: Job? = null
   private var leaderboardJob: Job? = null
+  private var aiScoutJob: Job? = null
+  private var aiRecapJob: Job? = null
   private var lastOddsTickTime = 0f
   private var midShift1Triggered = false
   private var midShift2Triggered = false
@@ -311,6 +317,39 @@ class MarbleRushViewModel(application: Application) : AndroidViewModel(applicati
     _uiState.update { it.copy(selectedMarbleId = marbleId) }
   }
 
+  fun requestAiScout() {
+    val state = _uiState.value
+    val track = state.track ?: return
+    if (state.phase != RacePhase.BETTING || state.marbles.isEmpty()) return
+    sound.playChipSelect()
+    aiScoutJob?.cancel()
+    _uiState.update { it.copy(aiScoutState = AiScoutState.Loading) }
+    aiScoutJob = viewModelScope.launch {
+      val result = aiAnalyst.scoutNextRace(
+        track = track,
+        marbles = state.marbles,
+        currentCoins = state.coins,
+      )
+      _uiState.update { it.copy(aiScoutState = result) }
+    }
+  }
+
+  fun dismissAiScout() {
+    aiScoutJob?.cancel()
+    _uiState.update { it.copy(aiScoutState = AiScoutState.Idle) }
+  }
+
+  fun requestAiRecap() {
+    val result = _uiState.value.lastResult ?: return
+    sound.playChipSelect()
+    aiRecapJob?.cancel()
+    aiRecapJob = viewModelScope.launch {
+      aiAnalyst.streamRaceRecap(result) { nextState ->
+        _uiState.update { it.copy(aiRecapState = nextState) }
+      }
+    }
+  }
+
   fun setStake(amount: Int) {
     if (_uiState.value.phase != RacePhase.BETTING) return
     sound.playCoinTick()
@@ -419,6 +458,7 @@ class MarbleRushViewModel(application: Application) : AndroidViewModel(applicati
         midRaceShiftsDone = if (isMidRace) raceShiftCount else 0,
         oddsVersion = state.oddsVersion + 1,
         shakeIntensity = maxOf(state.shakeIntensity, if (isMidRace) 12f else 5f),
+        aiScoutState = if (!isMidRace && state.aiScoutState is AiScoutState.Success) AiScoutState.Idle else state.aiScoutState,
       )
     }
   }
@@ -448,12 +488,12 @@ class MarbleRushViewModel(application: Application) : AndroidViewModel(applicati
       showCoinBanner(-betSlip.stake, "WAGER LOCKED @ x${formatOdds(betSlip.lockedOdds)}")
     }
 
-    shiftTriggerProgress1 = 0.28f + rng.nextFloat() * 0.14f
-    shiftTriggerProgress2 = 0.60f + rng.nextFloat() * 0.14f
+    shiftTriggerProgress1 = 0.46f + rng.nextFloat() * 0.14f
+    shiftTriggerProgress2 = 1.0f
     midShift1Triggered = false
-    midShift2Triggered = false
+    midShift2Triggered = true
     midShift1WarningSent = false
-    midShift2WarningSent = false
+    midShift2WarningSent = true
     lastOddsTickTime = 0f
     raceShiftCount = 0
 
@@ -471,6 +511,7 @@ class MarbleRushViewModel(application: Application) : AndroidViewModel(applicati
         callouts = emptyList(),
         confetti = emptyList(),
         lastResult = null,
+        aiRecapState = AiRecapState.Idle,
         shiftWarningActive = false,
         midRaceShiftsDone = 0,
       )
@@ -765,12 +806,39 @@ class MarbleRushViewModel(application: Application) : AndroidViewModel(applicati
         callouts = emptyList(),
         confetti = emptyList(),
         lastResult = null,
+        aiScoutState = AiScoutState.Idle,
+        aiRecapState = AiRecapState.Idle,
         oddsVersion = s.oddsVersion + 1,
       )
       persistCurrentState(updated)
       updated
     }
     startPreRaceShiftTimer()
+  }
+
+  fun prepareReturnToMenu() {
+    val state = _uiState.value
+    when (state.phase) {
+      RacePhase.COUNTDOWN -> {
+        countdownJob?.cancel()
+        val refundedCoins = state.coins + (state.activeBet?.stake ?: 0)
+        _uiState.update { s ->
+          val updated = s.copy(
+            phase = RacePhase.BETTING,
+            coins = refundedCoins,
+            activeBet = null,
+            countdownNumber = 3,
+          )
+          persistCurrentState(updated)
+          updated
+        }
+        startPreRaceShiftTimer()
+      }
+      RacePhase.FINISHED -> {
+        nextRace()
+      }
+      RacePhase.BETTING, RacePhase.RACING -> Unit
+    }
   }
 
   /**
@@ -835,6 +903,8 @@ class MarbleRushViewModel(application: Application) : AndroidViewModel(applicati
     countdownJob?.cancel()
     bannerClearJob?.cancel()
     leaderboardJob?.cancel()
+    aiScoutJob?.cancel()
+    aiRecapJob?.cancel()
     sound.release()
   }
 
@@ -847,7 +917,7 @@ class MarbleRushViewModel(application: Application) : AndroidViewModel(applicati
   }
 
   companion object {
-    const val PRE_RACE_SHIFT_INTERVAL_SEC = 7
+    const val PRE_RACE_SHIFT_INTERVAL_SEC = 14
 
     fun formatOdds(odds: Float): String = String.format(java.util.Locale.US, "%.1f", odds)
 

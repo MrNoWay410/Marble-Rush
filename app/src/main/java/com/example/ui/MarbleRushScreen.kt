@@ -45,11 +45,14 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.GoogleAuthHelper
+import com.example.data.findActivity
 import com.example.game.MarbleRushViewModel
 import com.example.game.RacePhase
+import com.example.ui.components.AboutDialog
 import com.example.ui.components.BettingPanel
 import com.example.ui.components.CountdownOverlay
 import com.example.ui.components.LiveStandingsStrip
+import com.example.ui.components.MainMenuScreen
 import com.example.ui.components.NicknameDialog
 import com.example.ui.components.OpeningScene
 import com.example.ui.components.RaceHistorySheet
@@ -63,6 +66,12 @@ import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
 
+private enum class AppDestination {
+  OPENING,
+  MENU,
+  RACE,
+}
+
 @Composable
 fun MarbleRushScreen(
   onTargetHzChanged: (Int) -> Unit = {},
@@ -73,7 +82,9 @@ fun MarbleRushScreen(
   val haptics = LocalHapticFeedback.current
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
-  var showOpeningScene by remember { mutableStateOf(true) }
+  var destination by remember { mutableStateOf(AppDestination.OPENING) }
+  var showAboutDialog by remember { mutableStateOf(false) }
+  var historyInitialTab by remember { mutableStateOf(0) }
 
   // Sync device max refresh rate & active preferred Hz (60 / 90 / 120Hz)
   LaunchedEffect(maxDisplayHz) {
@@ -109,12 +120,19 @@ fun MarbleRushScreen(
     }
   }
 
-  // BackHandler closes open modal dialogs/sheets gracefully
-  BackHandler(enabled = state.showHistorySheet || state.showNicknameDialog || state.showSettingsDialog) {
+  val navigateToMenu: () -> Unit = {
+    viewModel.prepareReturnToMenu()
+    destination = AppDestination.MENU
+  }
+
+  // BackHandler closes open modal dialogs/sheets first, or returns from Race back to Main Menu
+  BackHandler(enabled = state.showHistorySheet || state.showNicknameDialog || state.showSettingsDialog || showAboutDialog || destination == AppDestination.RACE) {
     when {
+      showAboutDialog -> showAboutDialog = false
       state.showSettingsDialog -> viewModel.setSettingsDialogVisible(false)
       state.showNicknameDialog -> viewModel.setNicknameDialogVisible(false)
-      else -> viewModel.setHistorySheetVisible(false)
+      state.showHistorySheet -> viewModel.setHistorySheetVisible(false)
+      destination == AppDestination.RACE -> navigateToMenu()
     }
   }
 
@@ -130,9 +148,9 @@ fun MarbleRushScreen(
     }
   }
 
-  // Smooth render-synced frame loop (automatically runs at 60 / 90 / 120Hz with device display mode!)
-  LaunchedEffect(showOpeningScene) {
-    if (showOpeningScene) return@LaunchedEffect
+  // Smooth render-synced frame loop (runs while inside the active race arena at 60 / 90 / 120Hz!)
+  LaunchedEffect(destination) {
+    if (destination != AppDestination.RACE) return@LaunchedEffect
     var lastNanos = 0L
     while (true) {
       withFrameNanos { frameNanos ->
@@ -156,9 +174,9 @@ fun MarbleRushScreen(
       .fillMaxSize()
       .background(ArenaVoid),
   ) {
-    if (showOpeningScene) {
+    if (destination == AppDestination.OPENING) {
       OpeningScene(
-        onFinished = { showOpeningScene = false },
+        onFinished = { destination = AppDestination.MENU },
       )
       return@Box
     }
@@ -176,7 +194,7 @@ fun MarbleRushScreen(
     Box(
       modifier = Modifier
         .fillMaxSize()
-        .background(ArenaVoid.copy(alpha = 0.44f)),
+        .background(ArenaVoid.copy(alpha = if (destination == AppDestination.MENU) 0.56f else 0.44f)),
     )
 
     BoxWithConstraints(
@@ -184,6 +202,20 @@ fun MarbleRushScreen(
         .fillMaxSize()
         .windowInsetsPadding(WindowInsets.safeDrawing),
     ) {
+      if (destination == AppDestination.MENU) {
+        MainMenuScreen(
+          state = state,
+          onGoRace = { destination = AppDestination.RACE },
+          onViewHighestWinnings = {
+            historyInitialTab = 1
+            viewModel.setHistorySheetVisible(true)
+          },
+          onOpenSettings = { viewModel.setSettingsDialogVisible(true) },
+          onOpenAbout = { showAboutDialog = true },
+          onEditNickname = { viewModel.setNicknameDialogVisible(true) },
+          onQuit = { context.findActivity()?.finishAffinity() },
+        )
+      } else {
       val isExpanded = maxWidth >= 700.dp
 
       if (isExpanded) {
@@ -219,8 +251,11 @@ fun MarbleRushScreen(
               RaceResultOverlay(
                 result = state.lastResult!!,
                 currentCoins = state.coins,
+                aiRecapState = state.aiRecapState,
+                onRequestAiRecap = { viewModel.requestAiRecap() },
                 onNextRace = { viewModel.nextRace() },
                 onRefillCoins = { viewModel.refillCoins() },
+                onBackToMenu = navigateToMenu,
                 modifier = Modifier.align(Alignment.Center),
               )
             }
@@ -235,8 +270,12 @@ fun MarbleRushScreen(
             TopGameBar(
               state = state,
               onOpenSettings = { viewModel.setSettingsDialogVisible(true) },
-              onOpenHistory = { viewModel.setHistorySheetVisible(true) },
+              onOpenHistory = {
+                historyInitialTab = 0
+                viewModel.setHistorySheetVisible(true)
+              },
               onEditNickname = { viewModel.setNicknameDialogVisible(true) },
+              onBackToMenu = navigateToMenu,
             )
             if (state.phase == RacePhase.BETTING) {
               BettingPanel(
@@ -246,6 +285,8 @@ fun MarbleRushScreen(
                 onAdjustStake = { viewModel.adjustStake(it) },
                 onMaxStake = { viewModel.setMaxStake() },
                 onManualShift = { viewModel.manualShiftTrack() },
+                onRequestAiScout = { viewModel.requestAiScout() },
+                onDismissAiScout = { viewModel.dismissAiScout() },
                 onStartRace = { viewModel.startRace() },
                 onRefillCoins = { viewModel.refillCoins() },
                 isExpandedLayout = true,
@@ -260,8 +301,12 @@ fun MarbleRushScreen(
           TopGameBar(
             state = state,
             onOpenSettings = { viewModel.setSettingsDialogVisible(true) },
-            onOpenHistory = { viewModel.setHistorySheetVisible(true) },
+            onOpenHistory = {
+              historyInitialTab = 0
+              viewModel.setHistorySheetVisible(true)
+            },
             onEditNickname = { viewModel.setNicknameDialogVisible(true) },
+            onBackToMenu = navigateToMenu,
           )
 
           AnimatedVisibility(
@@ -304,8 +349,11 @@ fun MarbleRushScreen(
               RaceResultOverlay(
                 result = state.lastResult!!,
                 currentCoins = state.coins,
+                aiRecapState = state.aiRecapState,
+                onRequestAiRecap = { viewModel.requestAiRecap() },
                 onNextRace = { viewModel.nextRace() },
                 onRefillCoins = { viewModel.refillCoins() },
+                onBackToMenu = navigateToMenu,
                 modifier = Modifier.align(Alignment.Center),
               )
             }
@@ -323,6 +371,8 @@ fun MarbleRushScreen(
               onAdjustStake = { viewModel.adjustStake(it) },
               onMaxStake = { viewModel.setMaxStake() },
               onManualShift = { viewModel.manualShiftTrack() },
+              onRequestAiScout = { viewModel.requestAiScout() },
+              onDismissAiScout = { viewModel.dismissAiScout() },
               onStartRace = { viewModel.startRace() },
               onRefillCoins = { viewModel.refillCoins() },
               isExpandedLayout = false,
@@ -331,11 +381,13 @@ fun MarbleRushScreen(
           }
         }
       }
+      }
     }
 
     if (state.showHistorySheet) {
       RaceHistorySheet(
         state = state,
+        initialTab = historyInitialTab,
         onDismiss = { viewModel.setHistorySheetVisible(false) },
         onResetBankroll = { viewModel.resetBankroll() },
         onClearHistory = { viewModel.clearHistory() },
@@ -364,7 +416,14 @@ fun MarbleRushScreen(
         onEditNickname = { viewModel.setNicknameDialogVisible(true) },
         onAuthSuccess = { viewModel.onAuthStateChanged() },
         onAuthError = { viewModel.setAuthError(it) },
+        onBackToMenu = if (destination == AppDestination.RACE) navigateToMenu else null,
         onDismiss = { viewModel.setSettingsDialogVisible(false) },
+      )
+    }
+
+    if (showAboutDialog) {
+      AboutDialog(
+        onDismiss = { showAboutDialog = false },
       )
     }
   }

@@ -5,6 +5,7 @@ import com.example.ui.theme.BombAmber
 import com.example.ui.theme.BombCrimson
 import com.example.ui.theme.ElectricCyan
 import com.example.ui.theme.GoldAccent
+import com.example.ui.theme.ShiftViolet
 import com.example.ui.theme.TurboLime
 import kotlin.math.PI
 import kotlin.math.abs
@@ -54,6 +55,8 @@ object MarblePhysicsEngine {
     val barriers = trackInput.barriers.toMutableList()
     val boosts = trackInput.boostPads.toMutableList()
     val bombs = trackInput.bombs.toMutableList()
+    val spinningWheels = trackInput.spinningWheels.toMutableList()
+    val traps = trackInput.traps.toMutableList()
     val particles = particlesInput.toMutableList()
     val shockwaves = shockwavesInput.toMutableList()
     val callouts = calloutsInput.toMutableList()
@@ -86,6 +89,20 @@ object MarblePhysicsEngine {
         } else {
           bombs[i] = b.copy(respawnTimer = nextT)
         }
+      }
+    }
+    for (i in spinningWheels.indices) {
+      val w = spinningWheels[i]
+      if (w.hitGlow > 0f) {
+        spinningWheels[i] = w.copy(hitGlow = (w.hitGlow - dt * 3.2f).coerceAtLeast(0f))
+      }
+    }
+    for (i in traps.indices) {
+      val tr = traps[i]
+      val nextFlash = (tr.triggerFlash - dt * 2.4f).coerceAtLeast(0f)
+      val nextCooldown = (tr.cooldownTimer - dt).coerceAtLeast(0f)
+      if (nextFlash != tr.triggerFlash || nextCooldown != tr.cooldownTimer) {
+        traps[i] = tr.copy(triggerFlash = nextFlash, cooldownTimer = nextCooldown)
       }
     }
 
@@ -267,6 +284,103 @@ object MarblePhysicsEngine {
           marbles[i] = m
         }
 
+        // 3b. Rotating Spinning Wheels (hub + moving blades with tangential impulse)
+        for (wIdx in spinningWheels.indices) {
+          val w = spinningWheels[wIdx]
+          spinningWheels[wIdx] = w.copy(angleRad = w.angleRad + w.angularSpeedRad * subDt)
+        }
+        for (i in marbles.indices) {
+          var m = marbles[i]
+          if (m.finished) continue
+          for (wIdx in spinningWheels.indices) {
+            var w = spinningWheels[wIdx]
+            val hubDx = m.x - w.x
+            val hubDy = m.y - w.y
+            val broadLimit = w.radius + m.radius + w.bladeThickness
+            if (abs(hubDx) > broadLimit || abs(hubDy) > broadLimit) continue
+
+            // Central hub collision
+            val hubDist = hypot(hubDx, hubDy)
+            val hubRadius = 20f
+            val hubMinDist = m.radius + hubRadius
+            if (hubDist < hubMinDist && hubDist > 0.0001f) {
+              val nx = hubDx / hubDist
+              val ny = hubDy / hubDist
+              val overlap = hubMinDist - hubDist
+              val dot = m.vx * nx + m.vy * ny
+              var rvx = m.vx
+              var rvy = m.vy
+              if (dot < 0f) {
+                val restitution = 0.72f
+                rvx -= (1f + restitution) * dot * nx
+                rvy -= (1f + restitution) * dot * ny
+                if (w.hitGlow < 0.25f) {
+                  pegHits++
+                  w = w.copy(hitGlow = 1f)
+                  spinningWheels[wIdx] = w
+                }
+              }
+              m = m.copy(x = m.x + nx * overlap, y = m.y + ny * overlap, vx = rvx, vy = rvy)
+            }
+
+            // Blade capsule collisions
+            val twoPi = (2.0 * PI).toFloat()
+            val halfThick = w.bladeThickness * 0.5f
+            for (bladeIdx in 0 until w.bladeCount) {
+              val ang = w.angleRad + bladeIdx * (twoPi / w.bladeCount)
+              val bx = cos(ang) * w.radius
+              val by = sin(ang) * w.radius
+              val lenSq = bx * bx + by * by
+              if (lenSq < 0.001f) continue
+              val t = (((m.x - w.x) * bx + (m.y - w.y) * by) / lenSq).coerceIn(0f, 1f)
+              val cx = w.x + t * bx
+              val cy = w.y + t * by
+              val dx = m.x - cx
+              val dy = m.y - cy
+              val dist = hypot(dx, dy)
+              val minDist = m.radius + halfThick
+              if (dist < minDist && dist > 0.0001f) {
+                val nx = dx / dist
+                val ny = dy / dist
+                val overlap = minDist - dist
+                // Blade surface velocity at contact point (tangential omega x r)
+                val rx = cx - w.x
+                val ry = cy - w.y
+                val vBladeX = -w.angularSpeedRad * ry
+                val vBladeY = w.angularSpeedRad * rx
+                val relVx = m.vx - vBladeX
+                val relVy = m.vy - vBladeY
+                val relDot = relVx * nx + relVy * ny
+                var rvx = m.vx
+                var rvy = m.vy
+                if (relDot < 0f) {
+                  val restitution = 0.78f
+                  rvx -= (1f + restitution) * relDot * nx
+                  rvy -= (1f + restitution) * relDot * ny
+                  rvx = (rvx + vBladeX * 0.22f).coerceIn(-680f, 680f)
+                  rvy = (rvy + vBladeY * 0.22f).coerceIn(-460f, 760f)
+                  if (w.hitGlow < 0.25f) {
+                    pegHits++
+                    w = w.copy(hitGlow = 1f)
+                    spinningWheels[wIdx] = w
+                    spawnSparks(
+                      particles,
+                      cx + nx * halfThick,
+                      cy + ny * halfThick,
+                      (6 * graphicsQuality.particleMultiplier).toInt().coerceAtLeast(3),
+                      ElectricCyan,
+                      rng,
+                      maxParticles = (180 * graphicsQuality.particleMultiplier).toInt(),
+                    )
+                  }
+                }
+                m = m.copy(x = m.x + nx * overlap, y = m.y + ny * overlap, vx = rvx, vy = rvy)
+              }
+            }
+          }
+          marbles[i] = m
+        }
+
         // 4. Marble-to-marble elastic collisions
         for (i in 0 until marbles.size) {
           for (j in i + 1 until marbles.size) {
@@ -382,6 +496,83 @@ object MarblePhysicsEngine {
             }
           }
         }
+
+        // 7. Track Traps (SLOW_FIELD vortex drag & SNAP_BOUNCE kinetic snare)
+        for (trIdx in traps.indices) {
+          var trap = traps[trIdx]
+          for (i in marbles.indices) {
+            val m = marbles[i]
+            if (m.finished) continue
+            val dx = m.x - trap.x
+            val dy = m.y - trap.y
+            val dist = hypot(dx, dy)
+            when (trap.type) {
+              TrapType.SLOW_FIELD -> {
+                if (dist < trap.radius) {
+                  val draggedVx = m.vx * 0.962f
+                  val draggedVy = (m.vy * 0.92f).coerceAtLeast(115f)
+                  val drainedBoost = (m.boostTimer - subDt * 6f).coerceAtLeast(0f)
+                  marbles[i] = m.copy(
+                    vx = draggedVx,
+                    vy = draggedVy,
+                    boostTimer = drainedBoost,
+                  )
+                  if (trap.cooldownTimer <= 0f) {
+                    trap = trap.copy(triggerFlash = 0.95f, cooldownTimer = 1.6f)
+                    traps[trIdx] = trap
+                    spawnSparks(
+                      particles,
+                      m.x,
+                      m.y,
+                      (6 * graphicsQuality.particleMultiplier).toInt().coerceAtLeast(3),
+                      ShiftViolet,
+                      rng,
+                      maxParticles = (180 * graphicsQuality.particleMultiplier).toInt(),
+                    )
+                    if (callouts.size < 8) {
+                      callouts += FloatingCallout(nextCalloutId++, "SLOWED!", m.x, m.y - 34f, 0.7f, 0.7f, ShiftViolet)
+                    }
+                  } else if (trap.triggerFlash < 0.45f) {
+                    trap = trap.copy(triggerFlash = 0.6f)
+                    traps[trIdx] = trap
+                  }
+                }
+              }
+
+              TrapType.SNAP_BOUNCE -> {
+                if (trap.cooldownTimer <= 0f && dist < trap.radius + m.radius * 0.35f) {
+                  val nx = if (dist > 1f) dx / dist else (if (rng.nextBoolean()) 1f else -1f)
+                  val pushX = nx * 420f
+                  val pushY = -240f
+                  marbles[i] = m.copy(
+                    vx = (m.vx * 0.35f + pushX).coerceIn(-680f, 680f),
+                    vy = (min(m.vy * 0.1f, 0f) + pushY).coerceIn(-460f, 690f),
+                    stunTimer = 0.28f,
+                    hitFlashTimer = 0.35f,
+                    boostTimer = 0f,
+                  )
+                  trap = trap.copy(triggerFlash = 1f, cooldownTimer = 1.5f)
+                  traps[trIdx] = trap
+                  pegHits++
+                  shakeAdded = max(shakeAdded, 9f)
+                  shockwaves += Shockwave(trap.x, trap.y, 14f, trap.radius * 1.9f, 0.42f, 0.42f, BombCrimson)
+                  spawnSparks(
+                    particles,
+                    trap.x,
+                    trap.y,
+                    (12 * graphicsQuality.particleMultiplier).toInt().coerceAtLeast(5),
+                    BombAmber,
+                    rng,
+                    maxParticles = (180 * graphicsQuality.particleMultiplier).toInt(),
+                  )
+                  if (callouts.size < 8) {
+                    callouts += FloatingCallout(nextCalloutId++, "TRAP!", m.x, m.y - 36f, 0.75f, 0.75f, BombCrimson)
+                  }
+                }
+              }
+            }
+          }
+        }
       }
 
       // Check strictly 1 winner (lowest exact interpolated finishTime!)
@@ -469,7 +660,14 @@ object MarblePhysicsEngine {
 
     return PhysicsStepResult(
       marbles = marbles,
-      track = trackInput.copy(pegs = pegs, barriers = barriers, boostPads = boosts, bombs = bombs),
+      track = trackInput.copy(
+        pegs = pegs,
+        barriers = barriers,
+        boostPads = boosts,
+        bombs = bombs,
+        spinningWheels = spinningWheels,
+        traps = traps,
+      ),
       particles = nextParticles,
       shockwaves = nextShockwaves,
       callouts = nextCallouts,

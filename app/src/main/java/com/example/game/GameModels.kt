@@ -1,12 +1,14 @@
 package com.example.game
 
 import androidx.compose.ui.graphics.Color
+import com.example.ai.AiRecapState
+import com.example.ai.AiScoutState
 import com.example.game.multiplayer.GameMode
 
 const val TRACK_WORLD_WIDTH = 1000f
-const val TRACK_WORLD_LENGTH = 6200f
+const val TRACK_WORLD_LENGTH = 8600f
 const val START_LINE_Y = 250f
-const val FINISH_LINE_Y = 5860f
+const val FINISH_LINE_Y = 8220f
 const val MARBLE_RADIUS = 24f
 const val STARTING_COINS = 1000
 const val REFILL_COINS = 500
@@ -186,6 +188,34 @@ data class HazardBomb(
   val pulseOffset: Float = 0f,
 )
 
+data class SpinningWheel(
+  val id: Int,
+  val x: Float,
+  val y: Float,
+  val radius: Float = 94f,
+  val bladeCount: Int = 4,
+  val bladeThickness: Float = 14f,
+  val angleRad: Float = 0f,
+  val angularSpeedRad: Float = 1.9f,
+  val hitGlow: Float = 0f,
+)
+
+enum class TrapType {
+  SLOW_FIELD,
+  SNAP_BOUNCE,
+}
+
+data class TrapZone(
+  val id: Int,
+  val x: Float,
+  val y: Float,
+  val radius: Float = 66f,
+  val type: TrapType,
+  val pulseOffset: Float = 0f,
+  val triggerFlash: Float = 0f,
+  val cooldownTimer: Float = 0f,
+)
+
 data class Particle(
   val x: Float,
   val y: Float,
@@ -236,6 +266,8 @@ data class TrackData(
   val barriers: List<TrackBarrier>,
   val boostPads: List<BoostPad>,
   val bombs: List<HazardBomb>,
+  val spinningWheels: List<SpinningWheel> = emptyList(),
+  val traps: List<TrapZone> = emptyList(),
   val seed: Long,
 )
 
@@ -340,5 +372,7 @@ data class GameUiState(
   val cloudLeaderboard: List<PlayerRecord> = emptyList(),
   val gameMode: GameMode = GameMode.SOLO,
   val activeRoomId: String? = null,
+  val aiScoutState: AiScoutState = AiScoutState.Idle,
+  val aiRecapState: AiRecapState = AiRecapState.Idle,
   val timeSeconds: Float = 0f,
 )

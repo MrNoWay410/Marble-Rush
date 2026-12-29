@@ -36,11 +36,13 @@ import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AccountCircle
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.Groups
+import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
@@ -90,6 +92,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.ai.AiRecapState
 import com.example.game.GameUiState
 import com.example.game.MARBLE_ROSTER
 import com.example.game.MarbleRushViewModel
@@ -115,8 +118,11 @@ import kotlin.math.abs
 fun RaceResultOverlay(
   result: RaceResult,
   currentCoins: Int,
+  aiRecapState: AiRecapState,
+  onRequestAiRecap: () -> Unit,
   onNextRace: () -> Unit,
   onRefillCoins: () -> Unit,
+  onBackToMenu: (() -> Unit)? = null,
   modifier: Modifier = Modifier,
 ) {
   val didBet = result.betMarbleId != null && result.betStake > 0
@@ -310,18 +316,45 @@ fun RaceResultOverlay(
           )
         }
 
+        // Gemini AI Streaming Race Recap
+        AiRecapSection(
+          recapState = aiRecapState,
+          onRequestRecap = onRequestAiRecap,
+        )
+
         // Actions
         Row(
           modifier = Modifier.fillMaxWidth(),
           horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+          if (onBackToMenu != null) {
+            OutlinedButton(
+              onClick = onBackToMenu,
+              border = BorderStroke(1.5.dp, ArenaOutline),
+              shape = RoundedCornerShape(14.dp),
+              contentPadding = PaddingValues(horizontal = 12.dp),
+              modifier = Modifier
+                .weight(if (currentCoins <= 0) 0.9f else 0.9f)
+                .height(50.dp)
+                .testTag("result_menu_button"),
+            ) {
+              Icon(Icons.Rounded.Home, contentDescription = null, tint = TextPrimary, modifier = Modifier.size(18.dp))
+              Spacer(Modifier.width(4.dp))
+              Text(
+                text = stringResource(R.string.menu_short),
+                style = MaterialTheme.typography.labelLarge.copy(color = TextPrimary),
+                maxLines = 1,
+              )
+            }
+          }
           if (currentCoins <= 0) {
             OutlinedButton(
               onClick = onRefillCoins,
               border = BorderStroke(1.5.dp, WinEmerald),
               shape = RoundedCornerShape(14.dp),
+              contentPadding = PaddingValues(horizontal = 10.dp),
               modifier = Modifier
-                .weight(1f)
+                .weight(0.9f)
                 .height(50.dp)
                 .testTag("result_refill_button"),
             ) {
@@ -330,6 +363,7 @@ fun RaceResultOverlay(
               Text(
                 text = "+500",
                 style = MaterialTheme.typography.labelLarge.copy(color = WinEmerald),
+                maxLines = 1,
               )
             }
           }
@@ -337,16 +371,18 @@ fun RaceResultOverlay(
             onClick = onNextRace,
             colors = ButtonDefaults.buttonColors(containerColor = GoldAccent, contentColor = ArenaVoid),
             shape = RoundedCornerShape(14.dp),
+            contentPadding = PaddingValues(horizontal = 12.dp),
             modifier = Modifier
-              .weight(if (currentCoins <= 0) 1.6f else 1f)
+              .weight(if (currentCoins <= 0 || onBackToMenu != null) 1.35f else 1f)
               .height(50.dp)
               .testTag("next_race_button"),
           ) {
             Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(22.dp))
-            Spacer(Modifier.width(6.dp))
+            Spacer(Modifier.width(4.dp))
             Text(
               text = stringResource(R.string.next_race),
-              style = MaterialTheme.typography.titleLarge.copy(fontSize = 16.sp),
+              style = MaterialTheme.typography.titleLarge.copy(fontSize = 15.sp),
+              maxLines = 1,
             )
           }
         }
@@ -646,6 +682,7 @@ fun SettingsDialog(
   onEditNickname: () -> Unit,
   onAuthSuccess: () -> Unit,
   onAuthError: (String?) -> Unit,
+  onBackToMenu: (() -> Unit)? = null,
   onDismiss: () -> Unit,
 ) {
   AlertDialog(
@@ -827,6 +864,35 @@ fun SettingsDialog(
           onAuthSuccess = onAuthSuccess,
           onAuthError = onAuthError,
         )
+
+        // 5. Return to Home Menu shortcut (shown when opened during gameplay)
+        if (onBackToMenu != null) {
+          HorizontalDivider(color = ArenaOutline.copy(alpha = 0.5f))
+          OutlinedButton(
+            onClick = {
+              onDismiss()
+              onBackToMenu()
+            },
+            border = BorderStroke(1.2.dp, GoldAccent.copy(alpha = 0.7f)),
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier
+              .fillMaxWidth()
+              .height(48.dp)
+              .testTag("settings_return_menu_button"),
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.Home,
+              contentDescription = null,
+              tint = GoldBright,
+              modifier = Modifier.size(18.dp),
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+              text = stringResource(R.string.return_to_home_menu),
+              style = MaterialTheme.typography.labelLarge.copy(color = GoldBright),
+            )
+          }
+        }
       }
     },
     confirmButton = {
@@ -845,13 +911,14 @@ fun SettingsDialog(
 @Composable
 fun RaceHistorySheet(
   state: GameUiState,
+  initialTab: Int = 0,
   onDismiss: () -> Unit,
   onResetBankroll: () -> Unit,
   onClearHistory: () -> Unit,
   onEditNickname: () -> Unit,
 ) {
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-  var selectedTab by remember { mutableStateOf(0) } // 0 = History, 1 = Leaderboard
+  var selectedTab by remember(initialTab) { mutableStateOf(initialTab) } // 0 = History, 1 = Leaderboard
   val winRate = if (state.totalRaces > 0) (state.totalWins * 100) / state.totalRaces else 0
   val activeBestTime = state.playerRecords
     .firstOrNull { it.nickname.equals(state.playerNickname, ignoreCase = true) }
@@ -1291,5 +1358,112 @@ private fun MultiplayerRoadmapCard() {
         .background(ElectricCyan.copy(alpha = 0.14f))
         .padding(horizontal = 8.dp, vertical = 4.dp),
     )
+  }
+}
+
+@Composable
+private fun AiRecapSection(
+  recapState: AiRecapState,
+  onRequestRecap: () -> Unit,
+) {
+  when (recapState) {
+    AiRecapState.Idle -> {
+      OutlinedButton(
+        onClick = onRequestRecap,
+        border = BorderStroke(1.dp, ElectricCyan.copy(alpha = 0.65f)),
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier
+          .fillMaxWidth()
+          .height(48.dp)
+          .testTag("ai_recap_button"),
+      ) {
+        Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = ElectricCyan, modifier = Modifier.size(16.dp))
+        Spacer(Modifier.width(6.dp))
+        Text(
+          text = stringResource(R.string.ai_recap_button),
+          style = MaterialTheme.typography.labelLarge.copy(color = ElectricCyan),
+        )
+      }
+    }
+    AiRecapState.Loading -> {
+      Row(
+        modifier = Modifier
+          .fillMaxWidth()
+          .clip(RoundedCornerShape(12.dp))
+          .background(ArenaVoid.copy(alpha = 0.8f))
+          .border(1.dp, ElectricCyan.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+          .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        CircularProgressIndicator(modifier = Modifier.size(16.dp), color = ElectricCyan, strokeWidth = 2.dp)
+        Text(
+          text = stringResource(R.string.ai_recap_loading),
+          style = MaterialTheme.typography.labelMedium.copy(color = ElectricCyan),
+        )
+      }
+    }
+    is AiRecapState.Streaming -> {
+      Column(
+        modifier = Modifier
+          .fillMaxWidth()
+          .clip(RoundedCornerShape(12.dp))
+          .background(ArenaVoid.copy(alpha = 0.84f))
+          .border(1.dp, ElectricCyan.copy(alpha = 0.6f), RoundedCornerShape(12.dp))
+          .padding(horizontal = 12.dp, vertical = 10.dp)
+          .testTag("ai_recap_streaming_card"),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+      ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+          Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = ElectricCyan, modifier = Modifier.size(13.dp))
+          Text(
+            text = stringResource(R.string.ai_recap_title),
+            style = MaterialTheme.typography.labelSmall.copy(color = ElectricCyan, fontWeight = FontWeight.Bold),
+          )
+        }
+        Text(
+          text = recapState.text,
+          style = MaterialTheme.typography.bodySmall.copy(color = TextPrimary),
+        )
+      }
+    }
+    is AiRecapState.Success -> {
+      Column(
+        modifier = Modifier
+          .fillMaxWidth()
+          .clip(RoundedCornerShape(12.dp))
+          .background(ArenaVoid.copy(alpha = 0.84f))
+          .border(1.dp, ElectricCyan.copy(alpha = 0.6f), RoundedCornerShape(12.dp))
+          .padding(horizontal = 12.dp, vertical = 10.dp)
+          .testTag("ai_recap_success_card"),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+      ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+          Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = ElectricCyan, modifier = Modifier.size(13.dp))
+          Text(
+            text = stringResource(R.string.ai_recap_title),
+            style = MaterialTheme.typography.labelSmall.copy(color = ElectricCyan, fontWeight = FontWeight.Bold),
+          )
+        }
+        Text(
+          text = recapState.text,
+          style = MaterialTheme.typography.bodySmall.copy(color = TextPrimary),
+        )
+      }
+    }
+    is AiRecapState.Error -> {
+      Text(
+        text = recapState.message,
+        style = MaterialTheme.typography.labelSmall.copy(color = LossCoral),
+        textAlign = TextAlign.Center,
+        modifier = Modifier
+          .fillMaxWidth()
+          .clip(RoundedCornerShape(12.dp))
+          .background(LossCoral.copy(alpha = 0.12f))
+          .border(1.dp, LossCoral.copy(alpha = 0.5f), RoundedCornerShape(12.dp))
+          .padding(horizontal = 12.dp, vertical = 8.dp)
+          .testTag("ai_recap_error_text"),
+      )
+    }
   }
 }
