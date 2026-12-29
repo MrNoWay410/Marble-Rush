@@ -1,0 +1,856 @@
+package com.example.game
+
+import android.app.Application
+import android.os.SystemClock
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.audio.SoundEngine
+import com.example.data.CloudSyncRepository
+import com.example.data.MarbleBankPrefs
+import com.example.data.SavedBankSnapshot
+import com.example.game.multiplayer.GameMode
+import com.example.game.multiplayer.RaceSeedSpec
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.FirebaseFirestoreException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
+import kotlin.random.Random
+
+class MarbleRushViewModel(application: Application) : AndroidViewModel(application) {
+  private val prefs = MarbleBankPrefs(application)
+  private val cloudRepo by lazy { CloudSyncRepository(application) }
+  private val sound = SoundEngine()
+  private val rng = Random(System.currentTimeMillis())
+
+  private val _uiState = MutableStateFlow(GameUiState())
+  val uiState: StateFlow<GameUiState> = _uiState.asStateFlow()
+
+  private var preRaceShiftJob: Job? = null
+  private var countdownJob: Job? = null
+  private var bannerClearJob: Job? = null
+  private var leaderboardJob: Job? = null
+  private var lastOddsTickTime = 0f
+  private var midShift1Triggered = false
+  private var midShift2Triggered = false
+  private var midShift1WarningSent = false
+  private var midShift2WarningSent = false
+  private var shiftTriggerProgress1 = 0.34f
+  private var shiftTriggerProgress2 = 0.67f
+  private var raceShiftCount = 0
+  private var bannerIdCounter = 1L
+
+  init {
+    val saved = prefs.load()
+    sound.isEnabled = saved.soundEnabled
+    val initialLayout = TrackGenerator.pickNextLayout(null, rng)
+    val initialTrack = TrackGenerator.generateTrack(initialLayout, rng.nextLong())
+    val initialMarbles = TrackGenerator.createStartingMarbles(initialTrack, rng)
+    val defaultStake = if (saved.coins >= 100) 100 else saved.coins.coerceAtLeast(0)
+
+    _uiState.value = GameUiState(
+      raceNumber = saved.raceNumber,
+      playerNickname = saved.playerNickname,
+      playerRecords = saved.playerRecords,
+      coins = saved.coins,
+      winStreak = saved.winStreak,
+      bestWin = saved.bestWin,
+      totalRaces = saved.totalRaces,
+      totalWins = saved.totalWins,
+      soundEnabled = saved.soundEnabled,
+      graphicsQuality = saved.graphicsQuality,
+      selectedMarbleId = 1,
+      stakeAmount = defaultStake,
+      marbles = initialMarbles,
+      track = initialTrack,
+      shiftCountdownSeconds = PRE_RACE_SHIFT_INTERVAL_SEC,
+      history = saved.history,
+    )
+    startPreRaceShiftTimer()
+  }
+
+  private fun persistCurrentState(state: GameUiState) {
+    prefs.save(
+      SavedBankSnapshot(
+        playerNickname = state.playerNickname,
+        playerRecords = state.playerRecords,
+        coins = state.coins,
+        winStreak = state.winStreak,
+        bestWin = state.bestWin,
+        totalRaces = state.totalRaces,
+        totalWins = state.totalWins,
+        soundEnabled = state.soundEnabled,
+        graphicsQuality = state.graphicsQuality,
+        raceNumber = state.raceNumber,
+        history = state.history,
+      )
+    )
+  }
+
+  fun setSettingsDialogVisible(visible: Boolean) {
+    if (visible) sound.playChipSelect()
+    _uiState.update { it.copy(showSettingsDialog = visible) }
+  }
+
+  fun setGraphicsQuality(quality: GraphicsQuality) {
+    sound.playChipSelect()
+    _uiState.update { state ->
+      val updated = state.copy(graphicsQuality = quality)
+      persistCurrentState(updated)
+      updated
+    }
+  }
+
+  fun setMaxDisplayHz(maxHz: Int) {
+    _uiState.update { it.copy(maxDisplayHz = maxHz.coerceAtLeast(60)) }
+  }
+
+  fun setNicknameDialogVisible(visible: Boolean) {
+    if (visible) sound.playChipSelect()
+    _uiState.update { it.copy(showNicknameDialog = visible, authErrorMessage = null) }
+  }
+
+  fun setAuthError(message: String?) {
+    _uiState.update { it.copy(authErrorMessage = message) }
+  }
+
+  fun onAuthStateChanged() {
+    val user = try {
+      Firebase.auth.currentUser
+    } catch (_: Exception) {
+      null
+    }
+    if (user == null) {
+      leaderboardJob?.cancel()
+      leaderboardJob = null
+      _uiState.update {
+        it.copy(
+          signedInUserId = null,
+          signedInEmail = null,
+          cloudLeaderboard = emptyList(),
+        )
+      }
+      return
+    }
+
+    val uid = user.uid
+    val email = user.email
+    _uiState.update {
+      it.copy(
+        signedInUserId = uid,
+        signedInEmail = email,
+        authErrorMessage = null,
+      )
+    }
+
+    // Fetch existing cloud profile or seed it from local progress
+    viewModelScope.launch {
+      cloudRepo.fetchMyProfile().onSuccess { profile ->
+        if (profile != null) {
+          val cloudTimeSec = profile.fastestRaceTimeMs?.let { it / 1000f }
+          _uiState.update { state ->
+            val mergedCoins = maxOf(state.coins, profile.coins.toInt())
+            val mergedBest = maxOf(state.bestWin, profile.bestWin.toInt())
+            val mergedHigh = maxOf(mergedCoins, profile.highScoreCoins.toInt())
+            val mergedRaces = maxOf(state.totalRaces, profile.totalRaces.toInt())
+            val mergedWins = maxOf(state.totalWins, profile.totalWins.toInt())
+            val nick = if (state.playerNickname == "Player" && profile.nickname.isNotBlank()) {
+              profile.nickname
+            } else {
+              state.playerNickname
+            }
+            val existingLocalRec = state.playerRecords.firstOrNull { it.nickname.equals(nick, ignoreCase = true) }
+            val mergedTime = listOfNotNull(existingLocalRec?.fastestRaceTimeSec, cloudTimeSec).minOrNull()
+            val updatedRec = PlayerRecord(
+              nickname = nick,
+              highScoreCoins = maxOf(existingLocalRec?.highScoreCoins ?: 0, mergedHigh),
+              bestWinPayout = maxOf(existingLocalRec?.bestWinPayout ?: 0, mergedBest),
+              fastestRaceTimeSec = mergedTime,
+              totalRaces = maxOf(existingLocalRec?.totalRaces ?: 0, mergedRaces),
+              totalWins = maxOf(existingLocalRec?.totalWins ?: 0, mergedWins),
+              lastPlayedMs = System.currentTimeMillis(),
+            )
+            val nextRecords = sortRecords(
+              state.playerRecords.filterNot { it.nickname.equals(nick, ignoreCase = true) } + updatedRec
+            )
+            val updated = state.copy(
+              playerNickname = nick,
+              coins = mergedCoins,
+              winStreak = maxOf(state.winStreak, profile.winStreak.toInt()),
+              bestWin = mergedBest,
+              totalRaces = mergedRaces,
+              totalWins = mergedWins,
+              playerRecords = nextRecords,
+            )
+            persistCurrentState(updated)
+            updated
+          }
+        } else {
+          // Prefer Google display name on brand-new account if still default "Player"
+          val suggested = user.displayName?.trim()?.take(16)?.ifEmpty { null }
+          if (suggested != null && _uiState.value.playerNickname == "Player") {
+            _uiState.update { it.copy(playerNickname = suggested) }
+          }
+        }
+        pushCurrentStateToCloud()
+      }
+    }
+
+    // Observe global non-PII leaderboard with two-tier CancellationException unwrapping
+    leaderboardJob?.cancel()
+    leaderboardJob = viewModelScope.launch {
+      cloudRepo.observeLeaderboard()
+        .catch { error ->
+          val firestoreError = generateSequence(error) { it.cause }
+            .filterIsInstance<FirebaseFirestoreException>()
+            .firstOrNull()
+          if (firestoreError == null && error is CancellationException) throw error
+          // Keep local leaderboard visible on transient offline errors
+        }
+        .collect { entries ->
+          val mapped = entries.map { e ->
+            PlayerRecord(
+              nickname = e.nickname,
+              highScoreCoins = e.highScoreCoins.toInt(),
+              bestWinPayout = e.bestWinPayout.toInt(),
+              fastestRaceTimeSec = e.fastestRaceTimeMs?.let { it / 1000f },
+              totalRaces = e.totalRaces.toInt(),
+              totalWins = e.totalWins.toInt(),
+            )
+          }
+          _uiState.update { it.copy(cloudLeaderboard = mapped) }
+        }
+    }
+  }
+
+  private fun pushCurrentStateToCloud() {
+    val state = _uiState.value
+    if (state.signedInUserId.isNullOrBlank()) return
+    val rec = state.playerRecords.firstOrNull { it.nickname.equals(state.playerNickname, ignoreCase = true) }
+    val highScore = maxOf(rec?.highScoreCoins ?: STARTING_COINS, state.coins)
+    val bestTimeMs = rec?.fastestRaceTimeSec?.let { (it * 1000f).toLong().coerceAtLeast(1L) }
+    viewModelScope.launch {
+      cloudRepo.syncProfileAndLeaderboard(
+        nickname = state.playerNickname,
+        coins = state.coins,
+        winStreak = state.winStreak,
+        bestWin = state.bestWin,
+        highScoreCoins = highScore,
+        fastestRaceTimeMs = bestTimeMs,
+        totalRaces = state.totalRaces,
+        totalWins = state.totalWins,
+      )
+    }
+  }
+
+  fun setNickname(rawName: String) {
+    val clean = rawName.trim().take(16).ifEmpty { "Player" }
+    sound.playChipSelect()
+    _uiState.update { state ->
+      val exists = state.playerRecords.any { it.nickname.equals(clean, ignoreCase = true) }
+      val nextRecords = if (exists) {
+        state.playerRecords.map {
+          if (it.nickname.equals(clean, ignoreCase = true)) {
+            it.copy(nickname = clean, lastPlayedMs = System.currentTimeMillis())
+          } else {
+            it
+          }
+        }
+      } else {
+        state.playerRecords + PlayerRecord(
+          nickname = clean,
+          highScoreCoins = STARTING_COINS,
+          lastPlayedMs = System.currentTimeMillis(),
+        )
+      }
+      val updated = state.copy(
+        playerNickname = clean,
+        playerRecords = sortRecords(nextRecords),
+        showNicknameDialog = false,
+      )
+      persistCurrentState(updated)
+      updated
+    }
+    pushCurrentStateToCloud()
+  }
+
+  private fun sortRecords(records: List<PlayerRecord>): List<PlayerRecord> {
+    return records.sortedWith(
+      compareByDescending<PlayerRecord> { it.highScoreCoins }
+        .thenBy { it.fastestRaceTimeSec ?: Float.MAX_VALUE }
+    )
+  }
+
+  fun toggleSound() {
+    _uiState.update { state ->
+      val enabled = !state.soundEnabled
+      sound.isEnabled = enabled
+      if (enabled) sound.playChipSelect()
+      val updated = state.copy(soundEnabled = enabled)
+      persistCurrentState(updated)
+      updated
+    }
+  }
+
+  fun setHistorySheetVisible(visible: Boolean) {
+    if (visible) sound.playChipSelect()
+    _uiState.update { it.copy(showHistorySheet = visible) }
+  }
+
+  fun selectMarble(marbleId: Int) {
+    if (_uiState.value.phase != RacePhase.BETTING) return
+    sound.playChipSelect()
+    _uiState.update { it.copy(selectedMarbleId = marbleId) }
+  }
+
+  fun setStake(amount: Int) {
+    if (_uiState.value.phase != RacePhase.BETTING) return
+    sound.playCoinTick()
+    _uiState.update { state ->
+      val clamped = amount.coerceIn(0, state.coins)
+      state.copy(stakeAmount = clamped)
+    }
+  }
+
+  fun adjustStake(delta: Int) {
+    setStake(_uiState.value.stakeAmount + delta)
+  }
+
+  fun setMaxStake() {
+    setStake(_uiState.value.coins)
+  }
+
+  fun refillCoins() {
+    sound.playWinFanfare()
+    _uiState.update { state ->
+      val newCoins = state.coins + REFILL_COINS
+      val newStake = if (state.stakeAmount == 0) 100.coerceAtMost(newCoins) else state.stakeAmount
+      val updated = state.copy(
+        coins = newCoins,
+        stakeAmount = newStake,
+      )
+      persistCurrentState(updated)
+      updated
+    }
+    showCoinBanner(REFILL_COINS, "BONUS REFILL")
+    pushCurrentStateToCloud()
+  }
+
+  fun resetBankroll() {
+    sound.playChipSelect()
+    _uiState.update { state ->
+      val updated = state.copy(
+        coins = STARTING_COINS,
+        winStreak = 0,
+        stakeAmount = 100,
+      )
+      persistCurrentState(updated)
+      updated
+    }
+    showCoinBanner(STARTING_COINS, "BANKROLL RESET")
+    pushCurrentStateToCloud()
+  }
+
+  fun clearHistory() {
+    sound.playChipSelect()
+    _uiState.update { state ->
+      val updated = state.copy(history = emptyList())
+      persistCurrentState(updated)
+      updated
+    }
+  }
+
+  fun manualShiftTrack() {
+    val state = _uiState.value
+    if (state.phase != RacePhase.BETTING) return
+    performTrackShift(isMidRace = false)
+    _uiState.update { it.copy(shiftCountdownSeconds = PRE_RACE_SHIFT_INTERVAL_SEC) }
+  }
+
+  private fun startPreRaceShiftTimer() {
+    preRaceShiftJob?.cancel()
+    preRaceShiftJob = viewModelScope.launch {
+      while (true) {
+        delay(1000L)
+        val s = _uiState.value
+        if (s.phase != RacePhase.BETTING) continue
+        val nextSec = s.shiftCountdownSeconds - 1
+        if (nextSec <= 0) {
+          performTrackShift(isMidRace = false)
+          _uiState.update { it.copy(shiftCountdownSeconds = PRE_RACE_SHIFT_INTERVAL_SEC) }
+        } else {
+          _uiState.update { it.copy(shiftCountdownSeconds = nextSec) }
+        }
+      }
+    }
+  }
+
+  private fun performTrackShift(isMidRace: Boolean) {
+    val current = _uiState.value
+    val currentTrack = current.track ?: return
+    val nextLayout = TrackGenerator.pickNextLayout(currentTrack.layoutType, rng)
+    val nextTrack = TrackGenerator.generateTrack(
+      layoutType = nextLayout,
+      seed = rng.nextLong(),
+      existingMarbles = if (isMidRace) current.marbles else emptyList(),
+    )
+    val updatedMarbles = TrackGenerator.recalculateOdds(
+      marbles = current.marbles,
+      track = nextTrack,
+      isPreRace = !isMidRace,
+      rng = rng,
+    )
+    if (isMidRace) raceShiftCount++
+    sound.playTrackShift()
+    _uiState.update { state ->
+      state.copy(
+        track = nextTrack,
+        marbles = updatedMarbles,
+        shiftFlashAlpha = 1f,
+        shiftWarningActive = false,
+        midRaceShiftsDone = if (isMidRace) raceShiftCount else 0,
+        oddsVersion = state.oddsVersion + 1,
+        shakeIntensity = maxOf(state.shakeIntensity, if (isMidRace) 12f else 5f),
+      )
+    }
+  }
+
+  fun startRace() {
+    val state = _uiState.value
+    if (state.phase != RacePhase.BETTING) return
+
+    preRaceShiftJob?.cancel()
+    countdownJob?.cancel()
+
+    val validStake = state.stakeAmount.coerceIn(0, state.coins)
+    val pickedMarble = state.marbles.firstOrNull { it.profile.id == state.selectedMarbleId }
+    val betSlip = if (validStake > 0 && pickedMarble != null) {
+      BetSlip(
+        marbleId = pickedMarble.profile.id,
+        stake = validStake,
+        lockedOdds = pickedMarble.oddsMultiplier,
+        isLocked = true,
+      )
+    } else {
+      null
+    }
+
+    val updatedCoins = if (betSlip != null) state.coins - betSlip.stake else state.coins
+    if (betSlip != null) {
+      showCoinBanner(-betSlip.stake, "WAGER LOCKED @ x${formatOdds(betSlip.lockedOdds)}")
+    }
+
+    shiftTriggerProgress1 = 0.28f + rng.nextFloat() * 0.14f
+    shiftTriggerProgress2 = 0.60f + rng.nextFloat() * 0.14f
+    midShift1Triggered = false
+    midShift2Triggered = false
+    midShift1WarningSent = false
+    midShift2WarningSent = false
+    lastOddsTickTime = 0f
+    raceShiftCount = 0
+
+    _uiState.update { s ->
+      val updated = s.copy(
+        phase = RacePhase.COUNTDOWN,
+        coins = updatedCoins,
+        activeBet = betSlip,
+        countdownNumber = 3,
+        gateOpenProgress = 0f,
+        raceElapsedSeconds = 0f,
+        cameraY = 0f,
+        particles = emptyList(),
+        shockwaves = emptyList(),
+        callouts = emptyList(),
+        confetti = emptyList(),
+        lastResult = null,
+        shiftWarningActive = false,
+        midRaceShiftsDone = 0,
+      )
+      persistCurrentState(updated)
+      updated
+    }
+
+    countdownJob = viewModelScope.launch {
+      sound.playCountdownBeep(isGo = false)
+      delay(650L)
+      _uiState.update { it.copy(countdownNumber = 2) }
+      sound.playCountdownBeep(isGo = false)
+      delay(650L)
+      _uiState.update { it.copy(countdownNumber = 1) }
+      sound.playCountdownBeep(isGo = false)
+      delay(650L)
+      _uiState.update { it.copy(countdownNumber = 0, phase = RacePhase.RACING) }
+      sound.playCountdownBeep(isGo = true)
+      sound.playGateDrop()
+    }
+  }
+
+  fun stepFrame(rawDt: Float) {
+    val dt = rawDt.coerceIn(0.001f, 0.045f)
+    val state = _uiState.value
+    val track = state.track ?: return
+
+    val nextTime = state.timeSeconds + dt
+    val nextShiftFlash = (state.shiftFlashAlpha - dt * 1.4f).coerceAtLeast(0f)
+
+    // Decay screen shake
+    val nextShake = (state.shakeIntensity - dt * 36f).coerceAtLeast(0f)
+    val shakeX = if (nextShake > 0.2f) (rng.nextFloat() - 0.5f) * 2f * nextShake else 0f
+    val shakeY = if (nextShake > 0.2f) (rng.nextFloat() - 0.5f) * 2f * nextShake else 0f
+
+    if (state.phase == RacePhase.BETTING || state.phase == RacePhase.COUNTDOWN) {
+      _uiState.update {
+        it.copy(
+          timeSeconds = nextTime,
+          shiftFlashAlpha = nextShiftFlash,
+          shakeIntensity = nextShake,
+          shakeOffsetX = shakeX,
+          shakeOffsetY = shakeY,
+        )
+      }
+      return
+    }
+
+    val isRacing = state.phase == RacePhase.RACING
+    val nextGate = (state.gateOpenProgress + dt * 4.5f).coerceAtMost(1f)
+    val nextElapsed = if (isRacing) state.raceElapsedSeconds + dt else state.raceElapsedSeconds
+
+    val result = MarblePhysicsEngine.step(
+      dt = dt,
+      raceTime = state.raceElapsedSeconds,
+      isRacing = true, // keep marbles coasting smoothly after finish!
+      marblesInput = state.marbles,
+      trackInput = track,
+      particlesInput = state.particles,
+      shockwavesInput = state.shockwaves,
+      calloutsInput = state.callouts,
+      confettiInput = state.confetti,
+      rng = rng,
+      graphicsQuality = state.graphicsQuality,
+    )
+
+    if (result.pegHits > 0) sound.playPegClink()
+    if (result.boostHits > 0) sound.playBoost()
+    if (result.bombHits > 0) sound.playBomb()
+
+    // Compute camera tracking the lead pack smoothly
+    val leadY = result.marbles.maxOfOrNull { it.y } ?: START_LINE_Y
+    val targetCameraY = (leadY - 620f).coerceIn(0f, TRACK_WORLD_LENGTH - 1500f)
+    val smoothCamY = state.cameraY + (targetCameraY - state.cameraY) * (dt * 6.5f).coerceAtMost(1f)
+
+    // Mid-race dynamic Track Shift checks!
+    var showShiftWarning = state.shiftWarningActive
+    if (isRacing && result.winnerMarbleId == null) {
+      val progress = ((leadY - START_LINE_Y) / (FINISH_LINE_Y - START_LINE_Y)).coerceIn(0f, 1f)
+      if (!midShift1WarningSent && progress >= shiftTriggerProgress1 - 0.08f) {
+        midShift1WarningSent = true
+        showShiftWarning = true
+      } else if (!midShift1Triggered && progress >= shiftTriggerProgress1) {
+        midShift1Triggered = true
+        showShiftWarning = false
+        triggerInlineMidRaceShift(result.marbles, result.track)
+        return
+      } else if (!midShift2WarningSent && progress >= shiftTriggerProgress2 - 0.08f) {
+        midShift2WarningSent = true
+        showShiftWarning = true
+      } else if (!midShift2Triggered && progress >= shiftTriggerProgress2) {
+        midShift2Triggered = true
+        showShiftWarning = false
+        triggerInlineMidRaceShift(result.marbles, result.track)
+        return
+      }
+    }
+
+    // Live odds recalculation during race every 0.55s
+    var updatedMarbles = result.marbles
+    var updatedOddsVersion = state.oddsVersion
+    if (isRacing && nextElapsed - lastOddsTickTime >= 0.55f) {
+      lastOddsTickTime = nextElapsed
+      updatedMarbles = TrackGenerator.recalculateOdds(updatedMarbles, result.track, isPreRace = false, rng = rng)
+      updatedOddsVersion++
+    }
+
+    // Handle finish! Strictly 1 winner.
+    if (isRacing && result.winnerMarbleId != null) {
+      val winner = updatedMarbles.first { it.profile.id == result.winnerMarbleId }
+      val bet = state.activeBet
+      val didBet = bet != null
+      val wonBet = bet != null && bet.marbleId == winner.profile.id
+      val payout = if (wonBet && bet != null) (bet.stake * bet.lockedOdds).roundToInt() else 0
+      val netDelta = when {
+        bet == null -> 0
+        wonBet -> payout - bet.stake
+        else -> -bet.stake
+      }
+      val newCoins = state.coins + payout
+      val newStreak = if (wonBet) state.winStreak + 1 else if (didBet) 0 else state.winStreak
+      val newBestWin = if (wonBet && payout > state.bestWin) payout else state.bestWin
+      val newTotalRaces = state.totalRaces + 1
+      val newTotalWins = state.totalWins + (if (wonBet) 1 else 0)
+
+      val betMarbleName = bet?.let { b -> MARBLE_ROSTER.firstOrNull { it.id == b.marbleId }?.shortName }
+      val finishRaceTime = if (winner.finishTime < Float.MAX_VALUE) winner.finishTime else nextElapsed
+      val activeNick = state.playerNickname
+      val existingRec = state.playerRecords.firstOrNull { it.nickname.equals(activeNick, ignoreCase = true) }
+      val prevBestTime = existingRec?.fastestRaceTimeSec
+      val prevHighScore = existingRec?.highScoreCoins ?: STARTING_COINS
+      val isNewBestTime = prevBestTime == null || finishRaceTime < prevBestTime
+      val isNewHighScore = newCoins > prevHighScore
+
+      val updatedRec = PlayerRecord(
+        nickname = activeNick,
+        highScoreCoins = maxOf(prevHighScore, newCoins),
+        bestWinPayout = maxOf(existingRec?.bestWinPayout ?: 0, if (wonBet) payout else 0),
+        fastestRaceTimeSec = if (isNewBestTime) finishRaceTime else prevBestTime,
+        totalRaces = (existingRec?.totalRaces ?: 0) + 1,
+        totalWins = (existingRec?.totalWins ?: 0) + (if (wonBet) 1 else 0),
+        lastPlayedMs = System.currentTimeMillis(),
+      )
+      val nextRecords = sortRecords(
+        state.playerRecords.filterNot { it.nickname.equals(activeNick, ignoreCase = true) } + updatedRec
+      )
+
+      val raceReceipt = RaceResult(
+        raceNumber = state.raceNumber,
+        playerNickname = activeNick,
+        raceTimeSec = finishRaceTime,
+        isNewBestTime = isNewBestTime,
+        isNewHighScore = isNewHighScore,
+        winnerMarbleId = winner.profile.id,
+        winnerName = winner.profile.name,
+        winnerColorArgb = colorToArgbLong(winner.profile.primaryColor),
+        trackName = result.track.layoutType.displayName,
+        shiftCount = raceShiftCount,
+        betMarbleId = bet?.marbleId,
+        betMarbleName = betMarbleName,
+        betStake = bet?.stake ?: 0,
+        lockedOdds = bet?.lockedOdds ?: 0f,
+        winnerOdds = winner.oddsMultiplier,
+        payout = payout,
+        netDelta = netDelta,
+        balanceAfter = newCoins,
+        timestampMs = SystemClock.elapsedRealtime(),
+      )
+
+      if (wonBet) {
+        sound.playWinFanfare()
+        showCoinBanner(payout, if (isNewHighScore) "NEW HIGHSCORE!" else "WIN PAYOUT!")
+      } else if (didBet) {
+        sound.playLoseTone()
+      } else {
+        sound.playWinFanfare()
+      }
+
+      _uiState.update { s ->
+        val updated = s.copy(
+          phase = RacePhase.FINISHED,
+          coins = newCoins,
+          winStreak = newStreak,
+          bestWin = newBestWin,
+          totalRaces = newTotalRaces,
+          totalWins = newTotalWins,
+          playerRecords = nextRecords,
+          marbles = updatedMarbles,
+          track = result.track,
+          gateOpenProgress = nextGate,
+          raceElapsedSeconds = nextElapsed,
+          cameraY = smoothCamY,
+          shakeIntensity = maxOf(nextShake, result.shakeAdded),
+          shakeOffsetX = shakeX,
+          shakeOffsetY = shakeY,
+          particles = result.particles,
+          shockwaves = result.shockwaves,
+          callouts = result.callouts,
+          confetti = result.confetti,
+          shiftFlashAlpha = nextShiftFlash,
+          shiftWarningActive = false,
+          lastResult = raceReceipt,
+          history = (listOf(raceReceipt) + s.history).take(25),
+          oddsVersion = updatedOddsVersion,
+          timeSeconds = nextTime,
+        )
+        persistCurrentState(updated)
+        updated
+      }
+      pushCurrentStateToCloud()
+      return
+    }
+
+    _uiState.update {
+      it.copy(
+        marbles = updatedMarbles,
+        track = result.track,
+        gateOpenProgress = nextGate,
+        raceElapsedSeconds = nextElapsed,
+        cameraY = smoothCamY,
+        shakeIntensity = maxOf(nextShake, result.shakeAdded),
+        shakeOffsetX = shakeX,
+        shakeOffsetY = shakeY,
+        particles = result.particles,
+        shockwaves = result.shockwaves,
+        callouts = result.callouts,
+        confetti = result.confetti,
+        shiftFlashAlpha = nextShiftFlash,
+        shiftWarningActive = showShiftWarning,
+        oddsVersion = updatedOddsVersion,
+        timeSeconds = nextTime,
+      )
+    }
+  }
+
+  private fun triggerInlineMidRaceShift(marbles: List<MarbleState>, currentTrack: TrackData) {
+    val nextLayout = TrackGenerator.pickNextLayout(currentTrack.layoutType, rng)
+    val nextTrack = TrackGenerator.generateTrack(
+      layoutType = nextLayout,
+      seed = rng.nextLong(),
+      existingMarbles = marbles,
+    )
+    val updatedMarbles = TrackGenerator.recalculateOdds(marbles, nextTrack, isPreRace = false, rng = rng)
+    raceShiftCount++
+    sound.playTrackShift()
+    _uiState.update { s ->
+      s.copy(
+        track = nextTrack,
+        marbles = updatedMarbles,
+        shiftFlashAlpha = 1f,
+        shiftWarningActive = false,
+        midRaceShiftsDone = raceShiftCount,
+        shakeIntensity = maxOf(s.shakeIntensity, 14f),
+        oddsVersion = s.oddsVersion + 1,
+      )
+    }
+  }
+
+  fun nextRace() {
+    sound.playChipSelect()
+    countdownJob?.cancel()
+    val state = _uiState.value
+    val nextLayout = TrackGenerator.pickNextLayout(state.track?.layoutType, rng)
+    val nextTrack = TrackGenerator.generateTrack(nextLayout, rng.nextLong())
+    val nextMarbles = TrackGenerator.createStartingMarbles(nextTrack, rng)
+    val clampedStake = when {
+      state.coins <= 0 -> 0
+      state.stakeAmount in 1..state.coins -> state.stakeAmount
+      else -> 100.coerceAtMost(state.coins)
+    }
+
+    _uiState.update { s ->
+      val updated = s.copy(
+        raceNumber = s.raceNumber + 1,
+        phase = RacePhase.BETTING,
+        stakeAmount = clampedStake,
+        activeBet = null,
+        marbles = nextMarbles,
+        track = nextTrack,
+        shiftCountdownSeconds = PRE_RACE_SHIFT_INTERVAL_SEC,
+        shiftWarningActive = false,
+        shiftFlashAlpha = 0f,
+        midRaceShiftsDone = 0,
+        gateOpenProgress = 0f,
+        raceElapsedSeconds = 0f,
+        cameraY = 0f,
+        shakeIntensity = 0f,
+        shakeOffsetX = 0f,
+        shakeOffsetY = 0f,
+        particles = emptyList(),
+        shockwaves = emptyList(),
+        callouts = emptyList(),
+        confetti = emptyList(),
+        lastResult = null,
+        oddsVersion = s.oddsVersion + 1,
+      )
+      persistCurrentState(updated)
+      updated
+    }
+    startPreRaceShiftTimer()
+  }
+
+  /**
+   * Deterministic race loader reserved for future multiplayer rooms so all peers
+   * generate identical layouts, hazards, boosts, starting lanes, and shift timings.
+   */
+  fun loadDeterministicRace(spec: RaceSeedSpec) {
+    preRaceShiftJob?.cancel()
+    countdownJob?.cancel()
+    val seededRng = Random(spec.trackSeed)
+    val track = TrackGenerator.generateTrack(spec.trackLayout, spec.trackSeed)
+    val marbles = TrackGenerator.createStartingMarbles(track, seededRng)
+    shiftTriggerProgress1 = spec.shiftTriggerProgress1.coerceIn(0.22f, 0.48f)
+    shiftTriggerProgress2 = spec.shiftTriggerProgress2.coerceIn(0.55f, 0.80f)
+    midShift1Triggered = false
+    midShift2Triggered = false
+    midShift1WarningSent = false
+    midShift2WarningSent = false
+    lastOddsTickTime = 0f
+    raceShiftCount = 0
+
+    _uiState.update { s ->
+      s.copy(
+        gameMode = if (spec.roomId != null) GameMode.MULTIPLAYER_ROOM else GameMode.SOLO,
+        activeRoomId = spec.roomId,
+        phase = RacePhase.BETTING,
+        activeBet = null,
+        marbles = marbles,
+        track = track,
+        shiftCountdownSeconds = PRE_RACE_SHIFT_INTERVAL_SEC,
+        shiftWarningActive = false,
+        shiftFlashAlpha = 0f,
+        midRaceShiftsDone = 0,
+        gateOpenProgress = 0f,
+        raceElapsedSeconds = 0f,
+        cameraY = 0f,
+        particles = emptyList(),
+        shockwaves = emptyList(),
+        callouts = emptyList(),
+        confetti = emptyList(),
+        lastResult = null,
+        oddsVersion = s.oddsVersion + 1,
+      )
+    }
+  }
+
+  private fun showCoinBanner(delta: Int, label: String) {
+    bannerClearJob?.cancel()
+    val id = bannerIdCounter++
+    _uiState.update { it.copy(coinDeltaBanner = CoinDeltaBanner(id, delta, label)) }
+    bannerClearJob = viewModelScope.launch {
+      delay(1850L)
+      _uiState.update { state ->
+        if (state.coinDeltaBanner?.id == id) state.copy(coinDeltaBanner = null) else state
+      }
+    }
+  }
+
+  override fun onCleared() {
+    super.onCleared()
+    preRaceShiftJob?.cancel()
+    countdownJob?.cancel()
+    bannerClearJob?.cancel()
+    leaderboardJob?.cancel()
+    sound.release()
+  }
+
+  private fun colorToArgbLong(c: androidx.compose.ui.graphics.Color): Long {
+    val a = (c.alpha * 255).toInt() and 0xFF
+    val r = (c.red * 255).toInt() and 0xFF
+    val g = (c.green * 255).toInt() and 0xFF
+    val b = (c.blue * 255).toInt() and 0xFF
+    return ((a.toLong() shl 24) or (r.toLong() shl 16) or (g.toLong() shl 8) or b.toLong())
+  }
+
+  companion object {
+    const val PRE_RACE_SHIFT_INTERVAL_SEC = 7
+
+    fun formatOdds(odds: Float): String = String.format(java.util.Locale.US, "%.1f", odds)
+
+    fun formatRaceTime(seconds: Float): String = String.format(java.util.Locale.US, "%.2fs", seconds.coerceAtLeast(0f))
+  }
+}

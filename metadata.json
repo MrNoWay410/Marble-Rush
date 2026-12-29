@@ -1,0 +1,6 @@
+{
+  "name": "Marble Rush",
+  "description": "High-energy 10-marble racing game with live shifting tracks, random bombs, speed boosts, dynamic odds, virtual coin betting, procedural sound effects, and vibrant animations.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

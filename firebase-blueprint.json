@@ -1,0 +1,91 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated player's synced bankroll, nickname, and racing career stats.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the owner." },
+        "nickname": { "type": "string", "description": "Display nickname (1-16 chars)." },
+        "coins": { "type": "integer", "description": "Current virtual coin balance (>= 0)." },
+        "winStreak": { "type": "integer", "description": "Current consecutive win streak (>= 0)." },
+        "bestWin": { "type": "integer", "description": "Highest single payout won (>= 0)." },
+        "highScoreCoins": { "type": "integer", "description": "Peak virtual coin balance ever reached (>= 0)." },
+        "fastestRaceTimeMs": { "type": "integer", "description": "Optional fastest race finish time in milliseconds (> 0)." },
+        "totalRaces": { "type": "integer", "description": "Total races completed (>= 0)." },
+        "totalWins": { "type": "integer", "description": "Total winning bets (>= 0)." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Client writes FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Client writes FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "nickname", "coins", "winStreak", "bestWin", "highScoreCoins", "totalRaces", "totalWins", "createdAt", "updatedAt"]
+    },
+    "LeaderboardEntry": {
+      "title": "LeaderboardEntry",
+      "description": "Non-PII public leaderboard entry for signed-in players tracking highscore and best race time.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID matching document ID." },
+        "nickname": { "type": "string", "description": "Player nickname (1-16 chars)." },
+        "highScoreCoins": { "type": "integer", "description": "Peak coin balance achieved (>= 0)." },
+        "bestWinPayout": { "type": "integer", "description": "Best single race payout (>= 0)." },
+        "fastestRaceTimeMs": { "type": "integer", "description": "Optional fastest race time in milliseconds (> 0)." },
+        "totalRaces": { "type": "integer", "description": "Total races completed (>= 0)." },
+        "totalWins": { "type": "integer", "description": "Total winning bets (>= 0)." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Client writes FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Client writes FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "nickname", "highScoreCoins", "bestWinPayout", "totalRaces", "totalWins", "createdAt", "updatedAt"]
+    },
+    "MultiplayerRoom": {
+      "title": "MultiplayerRoom",
+      "description": "Reserved room entity for future synchronized multiplayer races using deterministic track seeds.",
+      "type": "object",
+      "properties": {
+        "roomId": { "type": "string", "description": "Room code matching document ID (4-12 uppercase alphanumeric/hyphen)." },
+        "hostUserId": { "type": "string", "description": "Firebase Auth UID of the room host." },
+        "status": { "type": "string", "enum": ["WAITING", "BETTING", "RACING", "FINISHED"], "description": "Room lifecycle status." },
+        "trackLayout": { "type": "string", "enum": ["PINBALL_PEGS", "VORTEX_SPLIT", "ZIGZAG_CHICANES", "TURBO_HIGHWAY", "FUNNEL_CHAOS"], "description": "Selected track layout." },
+        "trackSeed": { "type": "integer", "description": "Shared deterministic RNG seed for track, hazards, and shifts." },
+        "maxPlayers": { "type": "integer", "description": "Maximum allowed players in room (2-10)." },
+        "memberUids": { "type": "array", "items": { "type": "string" }, "description": "UIDs currently joined in the room." },
+        "winnerMarbleId": { "type": "integer", "description": "Optional winning marble ID (1-10) after finish." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Client writes FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Client writes FieldValue.serverTimestamp()." }
+      },
+      "required": ["roomId", "hostUserId", "status", "trackLayout", "trackSeed", "maxPlayers", "memberUids", "createdAt", "updatedAt"]
+    },
+    "RoomPlayerState": {
+      "title": "RoomPlayerState",
+      "description": "Reserved per-player bet and ready state inside a multiplayer room.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID matching document ID." },
+        "nickname": { "type": "string", "description": "Player display nickname (1-16 chars)." },
+        "selectedMarbleId": { "type": "integer", "description": "Chosen marble ID (1-10)." },
+        "stake": { "type": "integer", "description": "Wagered virtual coins (>= 0)." },
+        "ready": { "type": "boolean", "description": "Whether player locked bet and is ready to race." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Client writes FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Client writes FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "nickname", "selectedMarbleId", "stake", "ready", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Owner-only synced user bankroll and profile document."
+    },
+    "/leaderboard/{userId}": {
+      "schema": { "$ref": "#/entities/LeaderboardEntry" },
+      "description": "Signed-in global leaderboard entry without PII, writable only by the owner."
+    },
+    "/rooms/{roomId}": {
+      "schema": { "$ref": "#/entities/MultiplayerRoom" },
+      "description": "Reserved multiplayer room documents for future live synchronized races."
+    },
+    "/rooms/{roomId}/players/{playerId}": {
+      "schema": { "$ref": "#/entities/RoomPlayerState" },
+      "description": "Reserved member bet & ready states scoped to a multiplayer room."
+    }
+  }
+}
