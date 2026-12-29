@@ -415,45 +415,74 @@ fun RaceResultOverlay(
           horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
           if (potInfo != null) {
-            val lobbyAction = onBackToLobby ?: onBackToMenu
-            if (lobbyAction != null) {
-              OutlinedButton(
-                onClick = lobbyAction,
-                border = BorderStroke(1.5.dp, ArenaOutline),
-                shape = RoundedCornerShape(14.dp),
-                contentPadding = PaddingValues(horizontal = 12.dp),
-                modifier = Modifier
-                  .weight(if (isMultiplayerHost) 0.95f else 1f)
-                  .height(50.dp)
-                  .testTag("result_lobby_button"),
+            Column(
+              modifier = Modifier.fillMaxWidth(),
+              verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
               ) {
-                Icon(Icons.Rounded.Groups, contentDescription = null, tint = TextPrimary, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(4.dp))
-                Text(
-                  text = stringResource(R.string.mp_back_to_lobby),
-                  style = MaterialTheme.typography.labelLarge.copy(color = TextPrimary),
-                  maxLines = 1,
-                )
+                val lobbyAction = onBackToLobby ?: onBackToMenu
+                if (lobbyAction != null) {
+                  OutlinedButton(
+                    onClick = lobbyAction,
+                    border = BorderStroke(1.5.dp, ArenaOutline),
+                    shape = RoundedCornerShape(14.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp),
+                    modifier = Modifier
+                      .weight(if (isMultiplayerHost) 0.95f else 1f)
+                      .height(50.dp)
+                      .testTag("result_lobby_button"),
+                  ) {
+                    Icon(Icons.Rounded.Groups, contentDescription = null, tint = TextPrimary, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                      text = stringResource(R.string.mp_back_to_lobby),
+                      style = MaterialTheme.typography.labelLarge.copy(color = TextPrimary),
+                      maxLines = 1,
+                    )
+                  }
+                }
+                if (isMultiplayerHost) {
+                  Button(
+                    onClick = onNextRace,
+                    colors = ButtonDefaults.buttonColors(containerColor = GoldAccent, contentColor = ArenaVoid),
+                    shape = RoundedCornerShape(14.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp),
+                    modifier = Modifier
+                      .weight(1.35f)
+                      .height(50.dp)
+                      .testTag("result_next_round_button"),
+                  ) {
+                    Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(22.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                      text = stringResource(R.string.mp_next_round),
+                      style = MaterialTheme.typography.titleLarge.copy(fontSize = 15.sp),
+                      maxLines = 1,
+                    )
+                  }
+                }
               }
-            }
-            if (isMultiplayerHost) {
-              Button(
-                onClick = onNextRace,
-                colors = ButtonDefaults.buttonColors(containerColor = GoldAccent, contentColor = ArenaVoid),
-                shape = RoundedCornerShape(14.dp),
-                contentPadding = PaddingValues(horizontal = 12.dp),
-                modifier = Modifier
-                  .weight(1.35f)
-                  .height(50.dp)
-                  .testTag("result_next_round_button"),
-              ) {
-                Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(22.dp))
-                Spacer(Modifier.width(4.dp))
-                Text(
-                  text = stringResource(R.string.mp_next_round),
-                  style = MaterialTheme.typography.titleLarge.copy(fontSize = 15.sp),
-                  maxLines = 1,
-                )
+              if (onBackToMenu != null) {
+                OutlinedButton(
+                  onClick = onBackToMenu,
+                  border = BorderStroke(1.2.dp, GoldAccent.copy(alpha = 0.7f)),
+                  shape = RoundedCornerShape(14.dp),
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("result_menu_button"),
+                ) {
+                  Icon(Icons.Rounded.Home, contentDescription = null, tint = GoldBright, modifier = Modifier.size(18.dp))
+                  Spacer(Modifier.width(6.dp))
+                  Text(
+                    text = stringResource(R.string.main_menu_button),
+                    style = MaterialTheme.typography.labelLarge.copy(color = GoldBright),
+                    maxLines = 1,
+                  )
+                }
               }
             }
           } else {

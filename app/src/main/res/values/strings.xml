@@ -99,7 +99,14 @@
     <string name="about_version_fmt">Version %1$s</string>
     <string name="best_win_fmt">Best Win: %1$s</string>
     <string name="menu_short">MENU</string>
+    <string name="main_menu_button">Main Menu</string>
     <string name="return_to_home_menu">Return to Home Menu</string>
+    <string name="leave_match_title">Leave Match?</string>
+    <string name="leave_match_bet_warning_fmt">Are you sure you want to leave the match? Your bet of %1$s coins will be lost if you leave during a match.</string>
+    <string name="leave_match_no_bet_warning">Are you sure you want to leave the current match and return to the Main Menu?</string>
+    <string name="stay_in_match">STAY</string>
+    <string name="leave_lose_bet">LEAVE &amp; LOSE BET</string>
+    <string name="leave_match_confirm">LEAVE MATCH</string>
     <string name="shift_traps_fmt">%1$d Shift Traps · changes on hit</string>
     <string name="menu_multiplayer">MULTIPLAYER</string>
     <string name="menu_multiplayer_sub">Up to 10 Players · Winner Takes Pot</string>

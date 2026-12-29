@@ -106,38 +106,50 @@ fun TopGameBar(
   Column(
     modifier = modifier
       .fillMaxWidth()
-      .padding(horizontal = 12.dp, vertical = 6.dp),
-    verticalArrangement = Arrangement.spacedBy(4.dp),
+      .padding(horizontal = 12.dp, vertical = 4.dp),
+    verticalArrangement = Arrangement.spacedBy(2.dp),
   ) {
     Row(
       modifier = Modifier.fillMaxWidth(),
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-      // Left: Optional Back-to-Menu + Brand + Tappable Player Nickname pill
+      // Left: Prominent labeled Main Menu button so players can always return easily
       if (onBackToMenu != null) {
-        IconButton(
+        Surface(
           onClick = onBackToMenu,
-          modifier = Modifier.testTag("top_bar_menu_button"),
+          shape = RoundedCornerShape(14.dp),
+          color = ArenaSurface.copy(alpha = 0.94f),
+          border = BorderStroke(1.5.dp, GoldAccent.copy(alpha = 0.85f)),
+          modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .testTag("top_bar_menu_button"),
         ) {
-          Box(
-            modifier = Modifier
-              .size(34.dp)
-              .clip(CircleShape)
-              .background(ArenaSurface.copy(alpha = 0.9f))
-              .border(1.2.dp, GoldAccent.copy(alpha = 0.7f), CircleShape),
-            contentAlignment = Alignment.Center,
+          Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
           ) {
             Icon(
               imageVector = Icons.Rounded.Home,
               contentDescription = stringResource(R.string.back_to_menu),
               tint = GoldBright,
-              modifier = Modifier.size(19.dp),
+              modifier = Modifier.size(18.dp),
+            )
+            Text(
+              text = stringResource(R.string.main_menu_button),
+              style = MaterialTheme.typography.labelLarge.copy(
+                color = GoldBright,
+                fontWeight = FontWeight.Bold,
+                fontSize = 12.sp,
+                letterSpacing = 0.3.sp,
+              ),
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
             )
           }
         }
-      }
-      Column(modifier = Modifier.weight(1f)) {
+      } else {
         Text(
           text = stringResource(R.string.app_name).uppercase(),
           style = MaterialTheme.typography.titleLarge.copy(
@@ -148,49 +160,12 @@ fun TopGameBar(
           maxLines = 1,
           overflow = TextOverflow.Ellipsis,
         )
-        Row(
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(5.dp),
-          modifier = Modifier
-            .minimumInteractiveComponentSize()
-            .clip(RoundedCornerShape(8.dp))
-            .clickable(onClick = onEditNickname)
-            .padding(end = 6.dp, top = 2.dp, bottom = 2.dp)
-            .testTag("nickname_pill_button"),
-        ) {
-          Icon(
-            imageVector = if (state.signedInUserId != null) Icons.Rounded.CloudDone else Icons.Rounded.Person,
-            contentDescription = stringResource(R.string.edit_nickname),
-            tint = if (state.signedInUserId != null) WinEmerald else ElectricCyan,
-            modifier = Modifier.size(13.dp),
-          )
-          Text(
-            text = state.playerNickname,
-            style = MaterialTheme.typography.labelSmall.copy(
-              color = if (state.signedInUserId != null) WinEmerald else ElectricCyan,
-              fontWeight = FontWeight.Bold,
-            ),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-          )
-          Icon(
-            imageVector = Icons.Rounded.Edit,
-            contentDescription = null,
-            tint = TextSecondary,
-            modifier = Modifier.size(11.dp),
-          )
-          Text(
-            text = "· ${state.graphicsQuality.label}",
-            style = MaterialTheme.typography.labelSmall.copy(color = TextSecondary),
-            maxLines = 1,
-          )
-        }
       }
 
-      // Center/Right: Coins Bankroll + Streak + Actions
+      // Right: Streak + Coins Bankroll + History + Settings
       Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
       ) {
         // Streak badge when active
         AnimatedVisibility(visible = state.winStreak >= 2) {
@@ -287,6 +262,64 @@ fun TopGameBar(
             )
           }
         }
+      }
+    }
+
+    // Compact second strip: Brand + Player Nickname pill + Refresh Rate
+    Row(
+      modifier = Modifier
+        .fillMaxWidth()
+        .padding(horizontal = 2.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+      if (onBackToMenu != null) {
+        Text(
+          text = stringResource(R.string.app_name).uppercase(),
+          style = MaterialTheme.typography.titleMedium.copy(
+            fontSize = 13.sp,
+            letterSpacing = 1.sp,
+            color = TextPrimary.copy(alpha = 0.9f),
+          ),
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+      }
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+        modifier = Modifier
+          .clip(RoundedCornerShape(8.dp))
+          .clickable(onClick = onEditNickname)
+          .padding(horizontal = 6.dp, vertical = 2.dp)
+          .testTag("nickname_pill_button"),
+      ) {
+        Icon(
+          imageVector = if (state.signedInUserId != null) Icons.Rounded.CloudDone else Icons.Rounded.Person,
+          contentDescription = stringResource(R.string.edit_nickname),
+          tint = if (state.signedInUserId != null) WinEmerald else ElectricCyan,
+          modifier = Modifier.size(13.dp),
+        )
+        Text(
+          text = state.playerNickname,
+          style = MaterialTheme.typography.labelSmall.copy(
+            color = if (state.signedInUserId != null) WinEmerald else ElectricCyan,
+            fontWeight = FontWeight.Bold,
+          ),
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+        Icon(
+          imageVector = Icons.Rounded.Edit,
+          contentDescription = null,
+          tint = TextSecondary,
+          modifier = Modifier.size(11.dp),
+        )
+        Text(
+          text = "· ${state.graphicsQuality.label}",
+          style = MaterialTheme.typography.labelSmall.copy(color = TextSecondary),
+          maxLines = 1,
+        )
       }
     }
 

@@ -882,6 +882,45 @@ class MarbleRushViewModel(application: Application) : AndroidViewModel(applicati
     }
   }
 
+  /**
+   * Called when the player confirms leaving during an active match (COUNTDOWN or RACING).
+   * Any locked bet is forfeited (not refunded), the streak resets, and multiplayer peers
+   * are left cleanly before resetting the board back to BETTING for the next visit.
+   */
+  fun forfeitAndReturnToMenu() {
+    val state = _uiState.value
+    val forfeitedStake = state.activeBet?.stake ?: 0
+    countdownJob?.cancel()
+    preRaceShiftJob?.cancel()
+
+    if (state.gameMode == GameMode.MULTIPLAYER_ROOM) {
+      leaveMultiplayerRoom()
+    }
+
+    if (forfeitedStake > 0) {
+      _uiState.update { s ->
+        val updated = s.copy(
+          winStreak = 0,
+          totalRaces = s.totalRaces + 1,
+          activeBet = null,
+          countdownNumber = 3,
+          coinDeltaBanner = null,
+        )
+        persistCurrentState(updated)
+        updated
+      }
+    } else {
+      _uiState.update { s ->
+        s.copy(
+          activeBet = null,
+          countdownNumber = 3,
+          coinDeltaBanner = null,
+        )
+      }
+    }
+    nextRace()
+  }
+
   fun enterSoloMode() {
     raceRng = rng
     lastLaunchedRoomSeed = null

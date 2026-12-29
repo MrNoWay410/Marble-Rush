@@ -61,6 +61,13 @@ fun OpeningScene(
   val titleScale = remember { Animatable(0.86f) }
   val lineWidthProgress = remember { Animatable(0f) }
   val screenAlpha = remember { Animatable(1f) }
+  var hasFinished = remember { false }
+  val finishOnce: () -> Unit = {
+    if (!hasFinished) {
+      hasFinished = true
+      onFinished()
+    }
+  }
 
   LaunchedEffect(Unit) {
     launch {
@@ -79,7 +86,7 @@ fun OpeningScene(
     }
     delay(1550L)
     screenAlpha.animateTo(0f, tween(durationMillis = 420))
-    onFinished()
+    finishOnce()
   }
 
   Box(
@@ -94,7 +101,7 @@ fun OpeningScene(
       .clickable(
         interactionSource = remember { MutableInteractionSource() },
         indication = null,
-        onClick = onFinished,
+        onClick = finishOnce,
       )
       .testTag("opening_scene"),
     contentAlignment = Alignment.Center,

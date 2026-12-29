@@ -28,6 +28,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -53,6 +54,7 @@ import com.example.ui.components.AboutDialog
 import com.example.ui.components.BettingPanel
 import com.example.ui.components.CountdownOverlay
 import com.example.ui.components.LiveStandingsStrip
+import com.example.ui.components.LeaveMatchConfirmDialog
 import com.example.ui.components.MainMenuScreen
 import com.example.ui.components.MultiplayerLobbyScreen
 import com.example.ui.components.NicknameDialog
@@ -85,8 +87,13 @@ fun MarbleRushScreen(
   val haptics = LocalHapticFeedback.current
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
-  var destination by remember { mutableStateOf(AppDestination.OPENING) }
+  var destinationName by rememberSaveable { mutableStateOf(AppDestination.OPENING.name) }
+  val destination = remember(destinationName) {
+    AppDestination.entries.firstOrNull { it.name == destinationName } ?: AppDestination.OPENING
+  }
+  val setDestination: (AppDestination) -> Unit = { destinationName = it.name }
   var showAboutDialog by remember { mutableStateOf(false) }
+  var showLeaveMatchDialog by remember { mutableStateOf(false) }
   var historyInitialTab by remember { mutableStateOf(0) }
   var handledStartSignal by remember { mutableStateOf(0L) }
 
@@ -137,7 +144,7 @@ fun MarbleRushScreen(
   LaunchedEffect(state.multiplayerStartSignal) {
     if (state.multiplayerStartSignal > handledStartSignal) {
       handledStartSignal = state.multiplayerStartSignal
-      destination = AppDestination.RACE
+      setDestination(AppDestination.RACE)
     }
   }
 
@@ -146,19 +153,30 @@ fun MarbleRushScreen(
     state.signedInUserId != null &&
     state.activeRoom?.hostUserId == state.signedInUserId
 
+  val isMatchInProgress = state.phase == RacePhase.COUNTDOWN || state.phase == RacePhase.RACING
+
   val navigateToMenu: () -> Unit = {
     viewModel.prepareReturnToMenu()
-    destination = AppDestination.MENU
+    setDestination(AppDestination.MENU)
+  }
+
+  val requestReturnToMenu: () -> Unit = {
+    if (destination == AppDestination.RACE && isMatchInProgress) {
+      showLeaveMatchDialog = true
+    } else {
+      navigateToMenu()
+    }
   }
 
   val navigateToLobby: () -> Unit = {
     viewModel.prepareReturnToMenu()
-    destination = AppDestination.MULTIPLAYER
+    setDestination(AppDestination.MULTIPLAYER)
   }
 
   // BackHandler closes open modal dialogs/sheets first, or steps back through Multiplayer / Race / Menu
   BackHandler(
-    enabled = state.showHistorySheet ||
+    enabled = showLeaveMatchDialog ||
+      state.showHistorySheet ||
       state.showNicknameDialog ||
       state.showSettingsDialog ||
       showAboutDialog ||
@@ -166,10 +184,12 @@ fun MarbleRushScreen(
       destination == AppDestination.MULTIPLAYER,
   ) {
     when {
+      showLeaveMatchDialog -> showLeaveMatchDialog = false
       showAboutDialog -> showAboutDialog = false
       state.showSettingsDialog -> viewModel.setSettingsDialogVisible(false)
       state.showNicknameDialog -> viewModel.setNicknameDialogVisible(false)
       state.showHistorySheet -> viewModel.setHistorySheetVisible(false)
+      destination == AppDestination.RACE && isMatchInProgress -> showLeaveMatchDialog = true
       destination == AppDestination.RACE && isMultiplayerRace -> navigateToLobby()
       destination == AppDestination.RACE -> navigateToMenu()
       destination == AppDestination.MULTIPLAYER -> navigateToMenu()
@@ -188,9 +208,10 @@ fun MarbleRushScreen(
     }
   }
 
-  // Smooth render-synced frame loop (runs while inside the active race arena at 60 / 90 / 120Hz!)
-  LaunchedEffect(destination) {
-    if (destination != AppDestination.RACE) return@LaunchedEffect
+  // Smooth render-synced frame loop (pauses in solo mode while the Leave Match warning is open)
+  val pauseSoloLoop = showLeaveMatchDialog && !isMultiplayerRace
+  LaunchedEffect(destination, pauseSoloLoop) {
+    if (destination != AppDestination.RACE || pauseSoloLoop) return@LaunchedEffect
     var lastNanos = 0L
     while (true) {
       withFrameNanos { frameNanos ->
@@ -216,7 +237,7 @@ fun MarbleRushScreen(
   ) {
     if (destination == AppDestination.OPENING) {
       OpeningScene(
-        onFinished = { destination = AppDestination.MENU },
+        onFinished = { setDestination(AppDestination.MENU) },
       )
       return@Box
     }
@@ -247,9 +268,9 @@ fun MarbleRushScreen(
           state = state,
           onGoRace = {
             viewModel.enterSoloMode()
-            destination = AppDestination.RACE
+            setDestination(AppDestination.RACE)
           },
-          onOpenMultiplayer = { destination = AppDestination.MULTIPLAYER },
+          onOpenMultiplayer = { setDestination(AppDestination.MULTIPLAYER) },
           onViewHighestWinnings = {
             historyInitialTab = 1
             viewModel.setHistorySheetVisible(true)
@@ -317,7 +338,7 @@ fun MarbleRushScreen(
                 onNextRace = {
                   if (isMultiplayerRace) {
                     viewModel.hostNextMultiplayerRound()
-                    destination = AppDestination.MULTIPLAYER
+                    setDestination(AppDestination.MULTIPLAYER)
                   } else {
                     viewModel.nextRace()
                   }
@@ -345,7 +366,7 @@ fun MarbleRushScreen(
                 viewModel.setHistorySheetVisible(true)
               },
               onEditNickname = { viewModel.setNicknameDialogVisible(true) },
-              onBackToMenu = if (isMultiplayerRace) navigateToLobby else navigateToMenu,
+              onBackToMenu = requestReturnToMenu,
             )
             if (state.phase == RacePhase.BETTING) {
               BettingPanel(
@@ -376,7 +397,7 @@ fun MarbleRushScreen(
               viewModel.setHistorySheetVisible(true)
             },
             onEditNickname = { viewModel.setNicknameDialogVisible(true) },
-            onBackToMenu = if (isMultiplayerRace) navigateToLobby else navigateToMenu,
+            onBackToMenu = requestReturnToMenu,
           )
 
           AnimatedVisibility(
@@ -424,7 +445,7 @@ fun MarbleRushScreen(
                 onNextRace = {
                   if (isMultiplayerRace) {
                     viewModel.hostNextMultiplayerRound()
-                    destination = AppDestination.MULTIPLAYER
+                    setDestination(AppDestination.MULTIPLAYER)
                   } else {
                     viewModel.nextRace()
                   }
@@ -495,7 +516,7 @@ fun MarbleRushScreen(
         onEditNickname = { viewModel.setNicknameDialogVisible(true) },
         onAuthSuccess = { viewModel.onAuthStateChanged() },
         onAuthError = { viewModel.setAuthError(it) },
-        onBackToMenu = if (destination == AppDestination.RACE) navigateToMenu else null,
+        onBackToMenu = if (destination == AppDestination.RACE) requestReturnToMenu else null,
         onDismiss = { viewModel.setSettingsDialogVisible(false) },
       )
     }
@@ -503,6 +524,18 @@ fun MarbleRushScreen(
     if (showAboutDialog) {
       AboutDialog(
         onDismiss = { showAboutDialog = false },
+      )
+    }
+
+    if (showLeaveMatchDialog) {
+      LeaveMatchConfirmDialog(
+        activeBetStake = state.activeBet?.stake ?: 0,
+        onStay = { showLeaveMatchDialog = false },
+        onConfirmLeave = {
+          showLeaveMatchDialog = false
+          viewModel.forfeitAndReturnToMenu()
+          setDestination(AppDestination.MENU)
+        },
       )
     }
   }

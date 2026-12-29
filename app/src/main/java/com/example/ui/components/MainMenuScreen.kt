@@ -107,7 +107,7 @@ fun MainMenuScreen(
   Box(
     modifier = modifier
       .fillMaxSize()
-      .padding(horizontal = 20.dp, vertical = 16.dp)
+      .padding(horizontal = 18.dp, vertical = 10.dp)
       .testTag("main_menu_screen"),
     contentAlignment = Alignment.Center,
   ) {
@@ -117,7 +117,7 @@ fun MainMenuScreen(
         .widthIn(max = 500.dp)
         .verticalScroll(rememberScrollState()),
       horizontalAlignment = Alignment.CenterHorizontally,
-      verticalArrangement = Arrangement.spacedBy(16.dp),
+      verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
       // Top Player Summary Pill (Nickname + Coins + Best Win)
       Surface(
@@ -219,7 +219,7 @@ fun MainMenuScreen(
       Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
-          .size(86.dp)
+          .size(72.dp)
           .graphicsLayer {
             scaleX = crestScale
             scaleY = crestScale
@@ -572,6 +572,79 @@ fun AboutDialog(
       ) {
         Text(
           text = stringResource(R.string.close_dialog).uppercase(),
+          style = MaterialTheme.typography.labelLarge,
+        )
+      }
+    },
+  )
+}
+
+@Composable
+fun LeaveMatchConfirmDialog(
+  activeBetStake: Int,
+  onStay: () -> Unit,
+  onConfirmLeave: () -> Unit,
+) {
+  AlertDialog(
+    onDismissRequest = onStay,
+    containerColor = ArenaSurface,
+    titleContentColor = TextPrimary,
+    textContentColor = TextSecondary,
+    shape = RoundedCornerShape(24.dp),
+    title = {
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        Icon(
+          imageVector = Icons.Rounded.Info,
+          contentDescription = null,
+          tint = LossCoral,
+        )
+        Text(
+          text = stringResource(R.string.leave_match_title),
+          style = MaterialTheme.typography.titleLarge.copy(color = TextPrimary),
+        )
+      }
+    },
+    text = {
+      Text(
+        text = if (activeBetStake > 0) {
+          stringResource(R.string.leave_match_bet_warning_fmt, "%,d".format(activeBetStake))
+        } else {
+          stringResource(R.string.leave_match_no_bet_warning)
+        },
+        style = MaterialTheme.typography.bodyMedium.copy(color = TextSecondary),
+      )
+    },
+    dismissButton = {
+      Surface(
+        onClick = onStay,
+        shape = RoundedCornerShape(12.dp),
+        color = ArenaElevated,
+        border = BorderStroke(1.dp, ArenaOutline),
+        modifier = Modifier
+          .minimumInteractiveComponentSize()
+          .testTag("leave_match_stay_button"),
+      ) {
+        Text(
+          text = stringResource(R.string.stay_in_match),
+          style = MaterialTheme.typography.labelLarge.copy(color = TextPrimary),
+          modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+        )
+      }
+    },
+    confirmButton = {
+      Button(
+        onClick = onConfirmLeave,
+        colors = ButtonDefaults.buttonColors(containerColor = LossCoral, contentColor = Color.White),
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier.testTag("leave_match_confirm_button"),
+      ) {
+        Text(
+          text = stringResource(
+            if (activeBetStake > 0) R.string.leave_lose_bet else R.string.leave_match_confirm
+          ),
           style = MaterialTheme.typography.labelLarge,
         )
       }
