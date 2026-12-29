@@ -50,6 +50,7 @@ import com.example.game.MarbleRushViewModel
 import com.example.game.RacePhase
 import com.example.game.multiplayer.GameMode
 import com.example.ui.components.AboutDialog
+import com.example.ui.components.BallGuideSheet
 import com.example.ui.components.BettingPanel
 import com.example.ui.components.CoinFlipResetDialog
 import com.example.ui.components.CountdownOverlay
@@ -91,6 +92,7 @@ fun MarbleRushScreen(
   var destination by remember { mutableStateOf(AppDestination.OPENING) }
   val setDestination: (AppDestination) -> Unit = { destination = it }
   var showAboutDialog by remember { mutableStateOf(false) }
+  var showBallGuide by remember { mutableStateOf(false) }
   var showLeaveMatchDialog by remember { mutableStateOf(false) }
   var historyInitialTab by remember { mutableStateOf(0) }
   var handledStartSignal by remember { mutableStateOf(state.multiplayerStartSignal) }
@@ -177,6 +179,7 @@ fun MarbleRushScreen(
   BackHandler(
     enabled = state.showCoinFlipResetDialog ||
       showLeaveMatchDialog ||
+      showBallGuide ||
       state.showHistorySheet ||
       state.showNicknameDialog ||
       state.showSettingsDialog ||
@@ -187,6 +190,7 @@ fun MarbleRushScreen(
     when {
       state.showCoinFlipResetDialog -> viewModel.dismissCoinFlipResetDialog()
       showLeaveMatchDialog -> showLeaveMatchDialog = false
+      showBallGuide -> showBallGuide = false
       showAboutDialog -> showAboutDialog = false
       state.showSettingsDialog -> viewModel.setSettingsDialogVisible(false)
       state.showNicknameDialog -> viewModel.setNicknameDialogVisible(false)
@@ -273,6 +277,7 @@ fun MarbleRushScreen(
             setDestination(AppDestination.RACE)
           },
           onOpenMultiplayer = { setDestination(AppDestination.MULTIPLAYER) },
+          onOpenBallGuide = { showBallGuide = true },
           onViewHighestWinnings = {
             historyInitialTab = 1
             viewModel.setHistorySheetVisible(true)
@@ -546,6 +551,12 @@ fun MarbleRushScreen(
     if (showAboutDialog) {
       AboutDialog(
         onDismiss = { showAboutDialog = false },
+      )
+    }
+
+    if (showBallGuide) {
+      BallGuideSheet(
+        onDismiss = { showBallGuide = false },
       )
     }
 

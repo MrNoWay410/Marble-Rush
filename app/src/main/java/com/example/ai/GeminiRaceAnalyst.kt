@@ -177,9 +177,10 @@ class GeminiRaceAnalyst {
     currentCoins: Int,
   ): AiScoutState {
     val marbleSummary = marbles.joinToString("\n") { m ->
-      val affinity = if (m.profile.preferredTrack == track.layoutType) "PREFERRED TRACK" else "neutral"
-      "#${m.profile.id} ${m.profile.name} | odds x${String.format(java.util.Locale.US, "%.1f", m.oddsMultiplier)} " +
-        "| win ${(m.winProbability * 100).toInt()}% | speed ${m.profile.baseSpeedFactor} | bombResist ${m.profile.bombResistFactor} | $affinity"
+      val affinity = if (m.profile.preferredTrack == track.layoutType) "PREFERRED TRACK (+2% pace)" else "neutral"
+      "#${m.profile.id} ${m.profile.name} (${m.profile.specialtyTitle}) | odds x${String.format(java.util.Locale.US, "%.1f", m.oddsMultiplier)} " +
+        "| win ${(m.winProbability * 100).toInt()}% | speed ${m.profile.baseSpeedFactor} | bombResist ${m.profile.bombResistFactor} " +
+        "| boostDur ${m.profile.boostDurationFactor} | trapResist ${m.profile.trapResistFactor} | bounce ${m.profile.pegBounceFactor} | $affinity"
     }
     val prompt = buildString {
       appendLine("Track layout: ${track.layoutType.displayName} (${track.layoutType.shortTag})")

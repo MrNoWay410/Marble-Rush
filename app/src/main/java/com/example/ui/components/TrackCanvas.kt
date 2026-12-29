@@ -100,6 +100,17 @@ fun TrackCanvas(
   val startGateLayout = remember(textMeasurer) {
     textMeasurer.measure("START GATE", labelStyle)
   }
+  val plus50Layout = remember(textMeasurer) {
+    textMeasurer.measure(
+      "+50",
+      TextStyle(
+        fontFamily = JetBrainsMonoFamily,
+        fontWeight = FontWeight.ExtraBold,
+        fontSize = 18.sp,
+        color = Color(0xFF0A101D),
+      ),
+    )
+  }
 
   val tapModifier = if (state.phase == RacePhase.BETTING) {
     Modifier.pointerInput(state.marbles, state.cameraY) {
@@ -316,10 +327,15 @@ fun TrackCanvas(
         }
       }
 
-      // 6b. Trap Zones (slow vortex fields & kinetic snap traps)
+      // 6b. Trap Zones (slow vortex fields, kinetic snap traps, shift portals, oil slicks, and +50 coin pickups)
       for (trap in track.traps) {
-        if (trap.y + trap.radius >= minVisY && trap.y - trap.radius <= maxVisY) {
-          drawTrap(trap, state.timeSeconds, extraBloom = state.graphicsQuality.extraBloom)
+        if (!trap.consumed && trap.y + trap.radius >= minVisY && trap.y - trap.radius <= maxVisY) {
+          drawTrap(
+            trap = trap,
+            time = state.timeSeconds,
+            extraBloom = state.graphicsQuality.extraBloom,
+            plus50Layout = plus50Layout,
+          )
         }
       }
 
@@ -388,8 +404,14 @@ fun TrackCanvas(
       // 12. The 10 Glossy 3D Marbles!
       val targetId = state.activeBet?.marbleId ?: state.selectedMarbleId
       val winnerId = state.lastResult?.winnerMarbleId
-      // Draw selected marble last so its golden target ring sits cleanly on top
-      val drawOrder = state.marbles.sortedBy { if (it.profile.id == targetId || it.profile.id == winnerId) 1 else 0 }
+      // Draw eliminated marbles underneath, selected/winner marbles on top
+      val drawOrder = state.marbles.sortedBy {
+        when {
+          it.profile.id == targetId || it.profile.id == winnerId -> 2
+          it.eliminated -> 0
+          else -> 1
+        }
+      }
       for (m in drawOrder) {
         if (m.y in minVisY..maxVisY) {
           val isTarget = m.profile.id == targetId
@@ -657,7 +679,12 @@ private fun DrawScope.drawBomb(bomb: HazardBomb, time: Float) {
   )
 }
 
-private fun DrawScope.drawTrap(trap: TrapZone, time: Float, extraBloom: Boolean = true) {
+private fun DrawScope.drawTrap(
+  trap: TrapZone,
+  time: Float,
+  extraBloom: Boolean = true,
+  plus50Layout: TextLayoutResult? = null,
+) {
   val cx = trap.x
   val cy = trap.y
   val r = trap.radius
@@ -946,6 +973,57 @@ private fun DrawScope.drawTrap(trap: TrapZone, time: Float, extraBloom: Boolean 
         style = Stroke(width = 2.5f),
       )
     }
+
+    TrapType.COIN_BONUS -> {
+      if (trap.consumed) return
+      val coinR = r * 0.72f + pulse * 3f
+      if (extraBloom) {
+        drawCircle(
+          color = GoldAccent.copy(alpha = 0.18f + pulse * 0.16f),
+          radius = r + 14f,
+          center = Offset(cx, cy),
+        )
+      }
+      // Dashed rotating sparkle halo
+      withTransform({
+        translate(cx, cy)
+        rotate(degrees = (time * 65f + trap.pulseOffset * 40f), pivot = Offset.Zero)
+      }) {
+        for (k in 0..3) {
+          drawArc(
+            color = GoldBright.copy(alpha = 0.72f),
+            startAngle = k * 90f,
+            sweepAngle = 52f,
+            useCenter = false,
+            topLeft = Offset(-r * 0.92f, -r * 0.92f),
+            size = Size(r * 1.84f, r * 1.84f),
+            style = Stroke(width = 4f, cap = StrokeCap.Round),
+          )
+        }
+      }
+      // Golden coin disc
+      drawCircle(
+        brush = Brush.radialGradient(
+          colors = listOf(Color(0xFFFFF7CC), GoldBright, GoldAccent, Color(0xFFB45309)),
+          center = Offset(cx - coinR * 0.28f, cy - coinR * 0.28f),
+          radius = coinR * 1.4f,
+        ),
+        radius = coinR,
+        center = Offset(cx, cy),
+      )
+      drawCircle(
+        color = Color(0xFFFFFBEB).copy(alpha = 0.85f),
+        radius = coinR - 3f,
+        center = Offset(cx, cy),
+        style = Stroke(width = 2.5f),
+      )
+      if (plus50Layout != null) {
+        drawText(
+          textLayoutResult = plus50Layout,
+          topLeft = Offset(cx - plus50Layout.size.width / 2f, cy - plus50Layout.size.height / 2f),
+        )
+      }
+    }
   }
 }
 
@@ -1057,7 +1135,7 @@ private fun DrawScope.drawMarble(
   val p = marble.profile
 
   // Golden target beacon around the player's bet marble!
-  if (isSelectedTarget || isWinner) {
+  if (!marble.eliminated && (isSelectedTarget || isWinner)) {
     val pulse = 0.5f + 0.5f * sin(timeSeconds * 8f)
     drawCircle(
       color = (if (isWinner) GoldBright else GoldAccent).copy(alpha = 0.32f + pulse * 0.25f),
@@ -1070,8 +1148,8 @@ private fun DrawScope.drawMarble(
       center = Offset(cx, cy),
       style = Stroke(width = 5f),
     )
-    // Little pointer chevron floating above the selected marble
-    val ptrY = cy - r - 24f - pulse * 5f
+    // Little pointer chevron floating cleanly above the health bar
+    val ptrY = cy - r - 31f - pulse * 4f
     val tri = Path().apply {
       moveTo(cx - 10f, ptrY - 12f)
       lineTo(cx + 10f, ptrY - 12f)
@@ -1082,7 +1160,7 @@ private fun DrawScope.drawMarble(
   }
 
   // Boost halo
-  if (marble.boostTimer > 0f) {
+  if (!marble.eliminated && marble.boostTimer > 0f) {
     drawCircle(
       color = TurboLime.copy(alpha = 0.45f),
       radius = r + 10f,
@@ -1090,9 +1168,11 @@ private fun DrawScope.drawMarble(
     )
   }
 
+  val bodyAlpha = if (marble.eliminated) 0.35f else 1f
+
   // Drop shadow
   drawCircle(
-    color = Color.Black.copy(alpha = 0.48f),
+    color = Color.Black.copy(alpha = 0.48f * bodyAlpha),
     radius = r,
     center = Offset(cx, cy + 6f),
   )
@@ -1101,7 +1181,11 @@ private fun DrawScope.drawMarble(
   val flashColor = if (marble.hitFlashTimer > 0.1f) BombAmber else p.primaryColor
   drawCircle(
     brush = Brush.radialGradient(
-      colors = listOf(Color.White.copy(alpha = 0.85f), flashColor, p.secondaryColor),
+      colors = listOf(
+        Color.White.copy(alpha = 0.85f * bodyAlpha),
+        flashColor.copy(alpha = bodyAlpha),
+        p.secondaryColor.copy(alpha = bodyAlpha),
+      ),
       center = Offset(cx - r * 0.32f, cy - r * 0.32f),
       radius = r * 1.45f,
     ),
@@ -1115,7 +1199,7 @@ private fun DrawScope.drawMarble(
     rotate(degrees = (marble.rollAngle * 57.29f), pivot = Offset.Zero)
   }) {
     drawArc(
-      color = p.swirlColor.copy(alpha = 0.7f),
+      color = p.swirlColor.copy(alpha = 0.7f * bodyAlpha),
       startAngle = -35f,
       sweepAngle = 110f,
       useCenter = false,
@@ -1124,7 +1208,7 @@ private fun DrawScope.drawMarble(
       style = Stroke(width = 7f, cap = StrokeCap.Round),
     )
     drawArc(
-      color = p.swirlColor.copy(alpha = 0.45f),
+      color = p.swirlColor.copy(alpha = 0.45f * bodyAlpha),
       startAngle = 145f,
       sweepAngle = 90f,
       useCenter = false,
@@ -1136,24 +1220,78 @@ private fun DrawScope.drawMarble(
 
   // Crisp glass rim
   drawCircle(
-    color = Color.White.copy(alpha = 0.45f),
+    color = if (marble.eliminated) BombCrimson.copy(alpha = 0.7f) else Color.White.copy(alpha = 0.45f),
     radius = r - 1f,
     center = Offset(cx, cy),
     style = Stroke(width = 2.5f),
   )
 
-  // Bright top-left specular gleam
-  drawCircle(
-    color = Color.White.copy(alpha = 0.82f),
-    radius = r * 0.22f,
-    center = Offset(cx - r * 0.36f, cy - r * 0.36f),
-  )
+  if (!marble.eliminated) {
+    // Bright top-left specular gleam
+    drawCircle(
+      color = Color.White.copy(alpha = 0.82f),
+      radius = r * 0.22f,
+      center = Offset(cx - r * 0.36f, cy - r * 0.36f),
+    )
+  }
 
   // Pre-measured number stamp for zero-allocation crisp rendering at up to 120Hz
   if (numLayout != null) {
     drawText(
       textLayoutResult = numLayout,
       topLeft = Offset(cx - numLayout.size.width / 2f, cy - numLayout.size.height / 2f),
+    )
+  }
+
+  if (marble.eliminated) {
+    // Eliminated crimson X overlay
+    val xr = r * 0.62f
+    drawLine(
+      color = BombCrimson.copy(alpha = 0.92f),
+      start = Offset(cx - xr, cy - xr),
+      end = Offset(cx + xr, cy + xr),
+      strokeWidth = 6f,
+      cap = StrokeCap.Round,
+    )
+    drawLine(
+      color = BombCrimson.copy(alpha = 0.92f),
+      start = Offset(cx + xr, cy - xr),
+      end = Offset(cx - xr, cy + xr),
+      strokeWidth = 6f,
+      cap = StrokeCap.Round,
+    )
+  } else {
+    // Floating Health Bar above each active marble
+    val hpFrac = (marble.health / marble.maxHealth.coerceAtLeast(1f)).coerceIn(0f, 1f)
+    val barW = 48f
+    val barH = 8f
+    val barLeft = cx - barW * 0.5f
+    val barTop = cy - r - 18f
+    val hpColor = when {
+      hpFrac > 0.60f -> Color(0xFF10E09A)
+      hpFrac > 0.30f -> BombAmber
+      else -> BombCrimson
+    }
+    drawRoundRect(
+      color = Color(0xFF0A101D).copy(alpha = 0.88f),
+      topLeft = Offset(barLeft - 1.5f, barTop - 1.5f),
+      size = Size(barW + 3f, barH + 3f),
+      cornerRadius = CornerRadius(5f, 5f),
+    )
+    if (hpFrac > 0f) {
+      drawRoundRect(
+        color = hpColor,
+        topLeft = Offset(barLeft, barTop),
+        size = Size((barW * hpFrac).coerceAtLeast(3f), barH),
+        cornerRadius = CornerRadius(4f, 4f),
+      )
+    }
+    drawRoundRect(
+      color = Color.White.copy(alpha = 0.35f),
+      topLeft = Offset(barLeft - 1f, barTop - 1f),
+      size = Size(barW + 2f, barH + 2f),
+      cornerRadius = CornerRadius(5f, 5f),
+      style = Stroke(width = 1.2f),
     )
   }
 }
@@ -1194,11 +1332,11 @@ private fun DrawScope.drawMiniProgressRail(
     val prog = ((m.y - START_LINE_Y) / (FINISH_LINE_Y - START_LINE_Y)).coerceIn(0f, 1f)
     val py = topY + prog * h
     val isTarget = m.profile.id == targetId
-    if (isTarget) {
+    if (isTarget && !m.eliminated) {
       drawCircle(color = GoldBright, radius = 8.5f, center = Offset(railX, py))
     }
     drawCircle(
-      color = m.profile.primaryColor,
+      color = if (m.eliminated) Color(0xFF64748B).copy(alpha = 0.45f) else m.profile.primaryColor,
       radius = if (isTarget) 6f else 4.5f,
       center = Offset(railX, py),
     )

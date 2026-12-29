@@ -28,6 +28,8 @@ data class PhysicsStepResult(
   val boostHits: Int,
   val bombHits: Int,
   val trackShiftTriggered: Boolean = false,
+  val bonusCoinsCollected: Int = 0,
+  val eliminatedCount: Int = 0,
   val winnerMarbleId: Int?,
 )
 
@@ -50,6 +52,7 @@ object MarblePhysicsEngine {
     confettiInput: List<ConfettiPiece>,
     rng: Random,
     graphicsQuality: GraphicsQuality = GraphicsQuality.HIGH,
+    playerMarbleId: Int? = null,
   ): PhysicsStepResult {
     val marbles = marblesInput.toMutableList()
     val pegs = trackInput.pegs.toMutableList()
@@ -68,6 +71,8 @@ object MarblePhysicsEngine {
     var boostHits = 0
     var bombHits = 0
     var trackShiftTriggered = false
+    var bonusCoinsCollected = 0
+    var eliminatedCount = 0
     var firstWinnerId: Int? = null
 
     val hadWinnerAlready = marbles.any { it.finished }
@@ -116,6 +121,12 @@ object MarblePhysicsEngine {
         // 1. Integrate forces & wall collisions
         for (i in marbles.indices) {
           val m = marbles[i]
+          if (m.eliminated) {
+            if (m.hitFlashTimer > 0f) {
+              marbles[i] = m.copy(hitFlashTimer = (m.hitFlashTimer - subDt).coerceAtLeast(0f))
+            }
+            continue
+          }
           val prevY = m.y
 
           val newBoost = (m.boostTimer - subDt).coerceAtLeast(0f)
@@ -129,7 +140,8 @@ object MarblePhysicsEngine {
             m.boostCooldowns.mapValues { it.value - subDt }.filterValues { it > 0f }
           }
 
-          val gravityScale = if (m.finished) 0.25f else m.profile.baseSpeedFactor * (if (newBoost > 0f) 1.38f else 1f)
+          val homeTrackBonus = if (m.profile.preferredTrack == trackInput.layoutType) 1.02f else 1f
+          val gravityScale = if (m.finished) 0.25f else m.profile.baseSpeedFactor * homeTrackBonus * (if (newBoost > 0f) 1.38f else 1f)
           var vx = m.vx * (if (m.finished) 0.94f else 0.996f)
           var vy = m.vy + GRAVITY * gravityScale * subDt
 
@@ -203,7 +215,7 @@ object MarblePhysicsEngine {
         // 2. Collisions with pegs
         for (i in marbles.indices) {
           var m = marbles[i]
-          if (m.finished) continue
+          if (m.finished || m.eliminated) continue
           for (pIdx in pegs.indices) {
             val p = pegs[pIdx]
             val minDist = m.radius + p.radius
@@ -222,7 +234,7 @@ object MarblePhysicsEngine {
               var rvx = m.vx
               var rvy = m.vy
               if (dot < 0f) {
-                val restitution = 0.72f
+                val restitution = (0.72f * m.profile.pegBounceFactor).coerceIn(0.62f, 0.86f)
                 rvx -= (1f + restitution) * dot * nx
                 rvy -= (1f + restitution) * dot * ny
                 // Small horizontal kick if dead-center above peg
@@ -252,7 +264,7 @@ object MarblePhysicsEngine {
         // 3. Collisions with angled barriers
         for (i in marbles.indices) {
           var m = marbles[i]
-          if (m.finished) continue
+          if (m.finished || m.eliminated) continue
           for (bIdx in barriers.indices) {
             val b = barriers[bIdx]
             val minDist = m.radius + b.thickness * 0.5f
@@ -296,7 +308,7 @@ object MarblePhysicsEngine {
         }
         for (i in marbles.indices) {
           var m = marbles[i]
-          if (m.finished) continue
+          if (m.finished || m.eliminated) continue
           for (wIdx in spinningWheels.indices) {
             var w = spinningWheels[wIdx]
             val hubDx = m.x - w.x
@@ -392,6 +404,7 @@ object MarblePhysicsEngine {
             val a = marbles[i]
             val b = marbles[j]
             if (a.finished && b.finished) continue
+            if (a.eliminated || b.eliminated) continue
             val dx = b.x - a.x
             val dy = b.y - a.y
             val dist = hypot(dx, dy)
@@ -423,7 +436,7 @@ object MarblePhysicsEngine {
         // 5. Speed Boost Pads!
         for (i in marbles.indices) {
           val m = marbles[i]
-          if (m.finished) continue
+          if (m.finished || m.eliminated) continue
           for (padIdx in boosts.indices) {
             val pad = boosts[padIdx]
             if (m.boostCooldowns.containsKey(pad.id)) continue
@@ -432,11 +445,11 @@ object MarblePhysicsEngine {
             if (hitX && hitY) {
               val angleRad = pad.angleDeg * (PI / 180.0).toFloat()
               val boostX = sin(angleRad) * 240f
-              val boostY = max(m.vy + 260f, 620f)
+              val boostY = max(m.vy + 260f * m.profile.boostDurationFactor.coerceAtMost(1.18f), 620f)
               marbles[i] = m.copy(
                 vx = m.vx * 0.65f + boostX,
                 vy = boostY,
-                boostTimer = 0.85f,
+                boostTimer = 0.85f * m.profile.boostDurationFactor,
                 boostCooldowns = m.boostCooldowns + (pad.id to 0.7f),
               )
               boosts[padIdx] = pad.copy(flashTimer = 1f)
@@ -459,12 +472,12 @@ object MarblePhysicsEngine {
           }
         }
 
-        // 6. Hazard Bombs! (Explosive blast + radial splash!)
+        // 6. Hazard Bombs! (Explosive blast, radial splash & health damage/elimination!)
         for (bIdx in bombs.indices) {
           val bomb = bombs[bIdx]
           if (!bomb.armed) continue
           val triggerMarble = marbles.firstOrNull { m ->
-            !m.finished && hypot(m.x - bomb.x, m.y - bomb.y) < m.radius + bomb.radius
+            !m.finished && !m.eliminated && hypot(m.x - bomb.x, m.y - bomb.y) < m.radius + bomb.radius
           }
           if (triggerMarble != null) {
             bombs[bIdx] = bomb.copy(armed = false, respawnTimer = 3.2f)
@@ -476,47 +489,76 @@ object MarblePhysicsEngine {
             if (callouts.size < 8) {
               callouts += FloatingCallout(nextCalloutId++, "BOOM!", bomb.x, bomb.y - 42f, 0.85f, 0.85f, BombAmber)
             }
-            // Knockback all marbles within splash radius
+            // Knockback & deal health damage to all active marbles within splash radius
             for (i in marbles.indices) {
               val m = marbles[i]
-              if (m.finished) continue
+              if (m.finished || m.eliminated) continue
               val dx = m.x - bomb.x
               val dy = m.y - bomb.y
               val d = hypot(dx, dy)
               val blastRadius = 155f
               if (d < blastRadius) {
                 val force = (1f - d / blastRadius) / m.profile.bombResistFactor
-                val nx = if (d > 1f) dx / d else (if (rng.nextBoolean()) 1f else -1f)
-                val pushX = nx * (360f + 220f * force)
-                // Always bounce slightly upward/back to create dramatic lead changes!
-                val pushY = -280f - 240f * force
-                marbles[i] = m.copy(
-                  vx = m.vx * 0.35f + pushX,
-                  vy = min(m.vy * 0.15f, 0f) + pushY,
-                  stunTimer = 0.42f,
-                  hitFlashTimer = 0.55f,
-                  boostTimer = 0f,
-                )
+                val isDirect = d < m.radius + bomb.radius + 14f
+                val rawDamage = if (isDirect) 36f else (14f + 22f * (1f - d / blastRadius))
+                val damage = (rawDamage / m.profile.bombResistFactor).coerceIn(10f, 45f)
+                val nextHealth = (m.health - damage).coerceAtLeast(0f)
+
+                if (nextHealth <= 0f) {
+                  eliminatedCount++
+                  shockwaves += Shockwave(m.x, m.y, 12f, 130f, 0.55f, 0.55f, BombCrimson)
+                  spawnExplosion(particles, m.x, m.y, rng, graphicsQuality.particleMultiplier * 0.8f)
+                  if (callouts.size < 10) {
+                    callouts += FloatingCallout(nextCalloutId++, "#${m.profile.id} OUT!", m.x, m.y - 52f, 1.15f, 1.15f, BombCrimson)
+                  }
+                  marbles[i] = m.copy(
+                    vx = 0f,
+                    vy = 0f,
+                    health = 0f,
+                    eliminated = true,
+                    stunTimer = 0f,
+                    hitFlashTimer = 0.7f,
+                    boostTimer = 0f,
+                    trail = emptyList(),
+                  )
+                } else {
+                  val nx = if (d > 1f) dx / d else (if (rng.nextBoolean()) 1f else -1f)
+                  val pushX = nx * (360f + 220f * force)
+                  // Always bounce slightly upward/back to create dramatic lead changes!
+                  val pushY = -280f - 240f * force
+                  marbles[i] = m.copy(
+                    vx = m.vx * 0.35f + pushX,
+                    vy = min(m.vy * 0.15f, 0f) + pushY,
+                    health = nextHealth,
+                    stunTimer = 0.42f,
+                    hitFlashTimer = 0.55f,
+                    boostTimer = 0f,
+                  )
+                }
               }
             }
           }
         }
 
-        // 7. Track Traps (SLOW_FIELD vortex drag & SNAP_BOUNCE kinetic snare)
+        // 7. Track Traps (SLOW_FIELD, SNAP_BOUNCE, TRACK_SHIFT, OIL_SLICK, and +50 COIN_BONUS pickups)
         for (trIdx in traps.indices) {
           var trap = traps[trIdx]
+          if (trap.consumed) continue
           for (i in marbles.indices) {
             val m = marbles[i]
-            if (m.finished) continue
+            if (m.finished || m.eliminated) continue
             val dx = m.x - trap.x
             val dy = m.y - trap.y
             val dist = hypot(dx, dy)
             when (trap.type) {
               TrapType.SLOW_FIELD -> {
                 if (dist < trap.radius) {
-                  val draggedVx = m.vx * 0.962f
-                  val draggedVy = (m.vy * 0.92f).coerceAtLeast(130f)
-                  val drainedBoost = (m.boostTimer - subDt * 6f).coerceAtLeast(0f)
+                  val resist = m.profile.trapResistFactor.coerceAtLeast(0.8f)
+                  val dragX = (0.962f + (resist - 1f) * 0.08f).coerceIn(0.94f, 0.99f)
+                  val dragY = (0.92f + (resist - 1f) * 0.16f).coerceIn(0.88f, 0.975f)
+                  val draggedVx = m.vx * dragX
+                  val draggedVy = (m.vy * dragY).coerceAtLeast(130f * resist)
+                  val drainedBoost = (m.boostTimer - subDt * (6f / resist)).coerceAtLeast(0f)
                   marbles[i] = m.copy(
                     vx = draggedVx,
                     vy = draggedVy,
@@ -546,15 +588,16 @@ object MarblePhysicsEngine {
 
               TrapType.SNAP_BOUNCE -> {
                 if (trap.cooldownTimer <= 0f && dist < trap.radius + m.radius * 0.35f) {
+                  val resist = m.profile.trapResistFactor.coerceAtLeast(0.8f)
                   val nx = if (dist > 1f) dx / dist else (if (rng.nextBoolean()) 1f else -1f)
-                  val pushX = nx * 420f
-                  val pushY = -240f
+                  val pushX = nx * (420f / resist)
+                  val pushY = -240f / resist
                   marbles[i] = m.copy(
                     vx = (m.vx * 0.35f + pushX).coerceIn(-680f, 680f),
                     vy = (min(m.vy * 0.1f, 0f) + pushY).coerceIn(-460f, 690f),
-                    stunTimer = 0.28f,
+                    stunTimer = 0.28f / resist,
                     hitFlashTimer = 0.35f,
-                    boostTimer = 0f,
+                    boostTimer = if (resist >= 1.15f) m.boostTimer * 0.5f else 0f,
                   )
                   trap = trap.copy(triggerFlash = 1f, cooldownTimer = 1.5f)
                   traps[trIdx] = trap
@@ -601,15 +644,16 @@ object MarblePhysicsEngine {
 
               TrapType.OIL_SLICK -> {
                 if (dist < trap.radius) {
+                  val resist = m.profile.trapResistFactor.coerceAtLeast(0.8f)
                   val slipDir = if (rng.nextBoolean()) 1f else -1f
-                  val slipVx = (m.vx * 0.92f + slipDir * 145f).coerceIn(-620f, 620f)
-                  val slipVy = (m.vy * 0.89f).coerceAtLeast(115f)
+                  val slipVx = (m.vx * 0.92f + slipDir * (145f / resist)).coerceIn(-620f, 620f)
+                  val slipVy = (m.vy * (0.89f + (resist - 1f) * 0.18f).coerceIn(0.85f, 0.96f)).coerceAtLeast(115f * resist)
                   marbles[i] = m.copy(
                     vx = slipVx,
                     vy = slipVy,
-                    boostTimer = 0f,
-                    stunTimer = max(m.stunTimer, 0.16f),
-                    rollAngle = m.rollAngle + slipDir * 18f,
+                    boostTimer = if (resist >= 1.15f) m.boostTimer * 0.55f else 0f,
+                    stunTimer = max(m.stunTimer, 0.16f / resist),
+                    rollAngle = m.rollAngle + slipDir * (18f / resist),
                   )
                   if (trap.cooldownTimer <= 0f) {
                     trap = trap.copy(triggerFlash = 1f, cooldownTimer = 0.75f)
@@ -632,12 +676,35 @@ object MarblePhysicsEngine {
                   }
                 }
               }
+              TrapType.COIN_BONUS -> {
+                val isPlayerMarble = playerMarbleId == null || m.profile.id == playerMarbleId
+                if (isPlayerMarble && !trap.consumed && dist < trap.radius + m.radius * 0.45f) {
+                  trap = trap.copy(consumed = true, triggerFlash = 1f)
+                  traps[trIdx] = trap
+                  bonusCoinsCollected += COIN_PICKUP_BONUS
+                  boostHits++
+                  shockwaves += Shockwave(trap.x, trap.y, 14f, trap.radius * 2.1f, 0.48f, 0.48f, GoldAccent)
+                  spawnSparks(
+                    particles,
+                    trap.x,
+                    trap.y,
+                    (14 * graphicsQuality.particleMultiplier).toInt().coerceAtLeast(6),
+                    GoldAccent,
+                    rng,
+                    upwardBoost = true,
+                    maxParticles = (180 * graphicsQuality.particleMultiplier).toInt(),
+                  )
+                  if (callouts.size < 10) {
+                    callouts += FloatingCallout(nextCalloutId++, "+50 COINS!", m.x, m.y - 38f, 1.0f, 1.0f, GoldAccent)
+                  }
+                }
+              }
             }
           }
         }
       }
 
-      // Check strictly 1 winner (lowest exact interpolated finishTime!)
+      // Check strictly 1 winner (lowest exact interpolated finishTime, or furthest marble if all eliminated!)
       if (!hadWinnerAlready) {
         val newlyFinished = marbles.filter { it.finished }.minByOrNull { it.finishTime }
         if (newlyFinished != null) {
@@ -645,19 +712,38 @@ object MarblePhysicsEngine {
           shakeAdded = max(shakeAdded, 10f)
           spawnScreenConfetti(confetti, rng, graphicsQuality.confettiCount)
           shockwaves += Shockwave(newlyFinished.x, FINISH_LINE_Y, 20f, 220f, 0.7f, 0.7f, GoldAccent)
+        } else if (marbles.isNotEmpty() && marbles.all { it.eliminated }) {
+          val lastStanding = marbles.maxByOrNull { it.y }
+          if (lastStanding != null) {
+            firstWinnerId = lastStanding.profile.id
+            val idx = marbles.indexOfFirst { it.profile.id == lastStanding.profile.id }
+            if (idx >= 0) {
+              marbles[idx] = marbles[idx].copy(finished = true, finishTime = raceTime)
+            }
+            spawnScreenConfetti(confetti, rng, graphicsQuality.confettiCount)
+          }
         }
       }
     }
 
-    // Update trails & ranks
+    // Update trails & ranks (finished > surviving active > eliminated)
     val sortedOrder = marbles.sortedWith(
-      compareBy<MarbleState>({ if (it.finished) 0 else 1 }, { if (it.finished) it.finishTime else -it.y })
+      compareBy<MarbleState>(
+        {
+          when {
+            it.finished -> 0
+            !it.eliminated -> 1
+            else -> 2
+          }
+        },
+        { if (it.finished) it.finishTime else -it.y },
+      )
     )
     val rankMap = sortedOrder.mapIndexed { idx, m -> m.profile.id to (idx + 1) }.toMap()
 
     for (i in marbles.indices) {
       val m = marbles[i]
-      val trail = if (isRacing) {
+      val trail = if (isRacing && !m.eliminated) {
         val maxTrail = if (m.boostTimer > 0f) graphicsQuality.boostTrailLength else graphicsQuality.maxTrailLength
         (listOf(TrailPoint(m.x, m.y, m.boostTimer > 0f)) + m.trail).take(maxTrail)
       } else {
@@ -739,6 +825,8 @@ object MarblePhysicsEngine {
       boostHits = boostHits,
       bombHits = bombHits,
       trackShiftTriggered = trackShiftTriggered,
+      bonusCoinsCollected = bonusCoinsCollected,
+      eliminatedCount = eliminatedCount,
       winnerMarbleId = firstWinnerId,
     )
   }

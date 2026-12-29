@@ -154,4 +154,22 @@
     <string name="mp_pot_badge_fmt">POT: %1$s</string>
     <string name="mp_pick_marble">PICK YOUR MARBLE</string>
     <string name="mp_your_wager">YOUR WAGER</string>
+    <string name="menu_ball_guide">About Each Ball</string>
+    <string name="menu_ball_guide_sub">Abilities, stats &amp; best tracks for all 10 marbles</string>
+    <string name="ball_guide_title">Ball &amp; Track Guide</string>
+    <string name="ball_guide_subtitle">Learn what each marble can do, its racing advantages, and all 9 levels.</string>
+    <string name="ball_guide_tab_balls">10 Marbles</string>
+    <string name="ball_guide_tab_tracks">9 Levels</string>
+    <string name="ball_ability_label">WHAT IT DOES</string>
+    <string name="ball_advantage_label">ADVANTAGE</string>
+    <string name="ball_best_track_fmt">BEST ON: %1$s</string>
+    <string name="stat_speed">Speed</string>
+    <string name="stat_armor">Bomb Shield</string>
+    <string name="stat_turbo">Turbo</string>
+    <string name="stat_trap">Trap Grip</string>
+    <string name="stat_bounce">Bounce</string>
+    <string name="track_bombs_fmt">%1$d Bombs</string>
+    <string name="track_boosts_fmt">%1$d Boosts</string>
+    <string name="track_specialists_fmt">Favored by: %1$s</string>
+    <string name="track_home_bonus_note">Preferred marbles gain +2% base pace on their home level.</string>
 </resources>

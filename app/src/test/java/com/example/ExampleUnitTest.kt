@@ -1,16 +1,126 @@
 package com.example
 
+import com.example.game.COIN_PICKUP_BONUS
+import com.example.game.HazardBomb
+import com.example.game.MARBLE_ROSTER
+import com.example.game.MarblePhysicsEngine
+import com.example.game.MarbleState
+import com.example.game.TrackData
+import com.example.game.TrackGenerator
+import com.example.game.TrackLayoutType
+import com.example.game.TrapType
+import com.example.game.TrapZone
 import org.junit.Assert.*
 import org.junit.Test
+import kotlin.random.Random
 
 /**
- * Example local unit test, which will execute on the development machine (host).
- *
- * See [testing documentation](http://d.android.com/tools/testing).
+ * Local JVM unit tests for Marble Rush physics, track generation, and game mechanics.
  */
 class ExampleUnitTest {
   @Test
-  fun addition_isCorrect() {
-    assertEquals(4, 2 + 2)
+  fun tracksMixUpToTenCoinBonusPickupsWithTraps() {
+    val rng = Random(42L)
+    TrackLayoutType.entries.forEach { layout ->
+      val track = TrackGenerator.generateTrack(layout, seed = rng.nextLong())
+      val coinPickups = track.traps.count { it.type == TrapType.COIN_BONUS }
+      val standardTraps = track.traps.count { it.type != TrapType.COIN_BONUS }
+      assertTrue("Expected 1..10 coin pickups on $layout, got $coinPickups", coinPickups in 1..10)
+      assertTrue("Expected standard traps on $layout", standardTraps > 0)
+    }
+  }
+
+  @Test
+  fun bombReducesHealthAndEliminatesMarbleAtZero() {
+    val profile = MARBLE_ROSTER.first()
+    val marble = MarbleState(profile = profile, x = 500f, y = 1200f, health = 100f)
+    val bombTrack = TrackData(
+      layoutType = TrackLayoutType.PINBALL_PEGS,
+      pegs = emptyList(),
+      barriers = emptyList(),
+      boostPads = emptyList(),
+      bombs = listOf(HazardBomb(id = 1, x = 500f, y = 1200f, radius = 26f, armed = true)),
+      seed = 1L,
+    )
+
+    val hit1 = MarblePhysicsEngine.step(
+      dt = 0.016f,
+      raceTime = 1f,
+      isRacing = true,
+      marblesInput = listOf(marble),
+      trackInput = bombTrack,
+      particlesInput = emptyList(),
+      shockwavesInput = emptyList(),
+      calloutsInput = emptyList(),
+      confettiInput = emptyList(),
+      rng = Random(1L),
+    )
+    val damaged = hit1.marbles.first()
+    assertTrue("Marble should lose health after bomb hit", damaged.health < 100f)
+    assertFalse("Single bomb should not eliminate full-HP marble", damaged.eliminated)
+
+    // Repeat with low HP to confirm elimination
+    val lowHpMarble = damaged.copy(x = 500f, y = 1200f, health = 20f, eliminated = false)
+    val hitFatal = MarblePhysicsEngine.step(
+      dt = 0.016f,
+      raceTime = 2f,
+      isRacing = true,
+      marblesInput = listOf(lowHpMarble),
+      trackInput = bombTrack,
+      particlesInput = emptyList(),
+      shockwavesInput = emptyList(),
+      calloutsInput = emptyList(),
+      confettiInput = emptyList(),
+      rng = Random(2L),
+    )
+    val eliminatedMarble = hitFatal.marbles.first()
+    assertTrue("Marble should be eliminated when health reaches 0", eliminatedMarble.eliminated)
+    assertEquals(0f, eliminatedMarble.health, 0.01f)
+  }
+
+  @Test
+  fun playerMarbleCollectsPlusFiftyCoinTrapOnce() {
+    val profile = MARBLE_ROSTER.first()
+    val marble = MarbleState(profile = profile, x = 400f, y = 900f)
+    val track = TrackData(
+      layoutType = TrackLayoutType.PINBALL_PEGS,
+      pegs = emptyList(),
+      barriers = emptyList(),
+      boostPads = emptyList(),
+      bombs = emptyList(),
+      traps = listOf(TrapZone(id = 1, x = 400f, y = 900f, radius = 48f, type = TrapType.COIN_BONUS)),
+      seed = 1L,
+    )
+
+    val step1 = MarblePhysicsEngine.step(
+      dt = 0.016f,
+      raceTime = 1f,
+      isRacing = true,
+      marblesInput = listOf(marble),
+      trackInput = track,
+      particlesInput = emptyList(),
+      shockwavesInput = emptyList(),
+      calloutsInput = emptyList(),
+      confettiInput = emptyList(),
+      rng = Random(3L),
+      playerMarbleId = profile.id,
+    )
+    assertEquals(COIN_PICKUP_BONUS, step1.bonusCoinsCollected)
+    assertTrue(step1.track.traps.first().consumed)
+
+    val step2 = MarblePhysicsEngine.step(
+      dt = 0.016f,
+      raceTime = 1.02f,
+      isRacing = true,
+      marblesInput = step1.marbles,
+      trackInput = step1.track,
+      particlesInput = step1.particles,
+      shockwavesInput = step1.shockwaves,
+      calloutsInput = step1.callouts,
+      confettiInput = step1.confetti,
+      rng = Random(3L),
+      playerMarbleId = profile.id,
+    )
+    assertEquals(0, step2.bonusCoinsCollected)
   }
 }

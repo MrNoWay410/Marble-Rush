@@ -92,6 +92,7 @@ fun MainMenuScreen(
   state: GameUiState,
   onGoRace: () -> Unit,
   onOpenMultiplayer: () -> Unit,
+  onOpenBallGuide: () -> Unit,
   onViewHighestWinnings: () -> Unit,
   onOpenSettings: () -> Unit,
   onOpenAbout: () -> Unit,
@@ -355,6 +356,66 @@ fun MainMenuScreen(
                 fontSize = 10.5.sp,
               ),
             )
+          }
+        }
+      }
+
+      // About Each Ball Showcase Selection
+      Surface(
+        onClick = { if (menuInteractive) onOpenBallGuide() },
+        shape = RoundedCornerShape(16.dp),
+        color = ArenaSurface.copy(alpha = 0.92f),
+        border = BorderStroke(1.2.dp, GoldBright.copy(alpha = 0.5f)),
+        tonalElevation = 5.dp,
+        modifier = Modifier
+          .fillMaxWidth()
+          .minimumInteractiveComponentSize()
+          .testTag("menu_ball_guide_button"),
+      ) {
+        Row(
+          modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp, vertical = 11.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+          Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+          ) {
+            Text(
+              text = stringResource(R.string.menu_ball_guide),
+              style = MaterialTheme.typography.titleMedium.copy(
+                color = TextPrimary,
+                fontWeight = FontWeight.Bold,
+              ),
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+              text = stringResource(R.string.menu_ball_guide_sub),
+              style = MaterialTheme.typography.labelSmall.copy(
+                color = GoldBright.copy(alpha = 0.9f),
+                fontSize = 10.5.sp,
+              ),
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+          }
+          Spacer(Modifier.width(8.dp))
+          Row(
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            com.example.game.MARBLE_ROSTER.take(5).forEach { m ->
+              Box(
+                modifier = Modifier
+                  .size(11.dp)
+                  .clip(CircleShape)
+                  .background(m.primaryColor)
+                  .border(1.dp, Color.White.copy(alpha = 0.45f), CircleShape),
+              )
+            }
           }
         }
       }

@@ -156,6 +156,112 @@ object TrackGenerator {
           idx++
         }
       }
+
+      TrackLayoutType.BUMPER_GAUNTLET -> {
+        // Alternating V-wing angled deflectors and diamond peg clusters
+        var y = 480f
+        var section = 0
+        while (y < FINISH_LINE_Y - 300f) {
+          if (section % 2 == 0) {
+            // Dual outer angled V-wings funneling toward center diamond pegs
+            addBarrierSafe(75f, y, 285f, y + 135f)
+            addBarrierSafe(925f, y, 715f, y + 135f)
+            addPegSafe(500f, y + 70f, 22f)
+            addPegSafe(390f, y + 185f, 18f)
+            addPegSafe(610f, y + 185f, 18f)
+          } else {
+            // Center inverted V splitting pack into wide bumper lanes
+            addBarrierSafe(500f, y, 325f, y + 135f)
+            addBarrierSafe(500f, y, 675f, y + 135f)
+            addPegSafe(190f, y + 135f, 20f)
+            addPegSafe(810f, y + 135f, 20f)
+            addPegSafe(275f, y + 255f, 17f)
+            addPegSafe(725f, y + 255f, 17f)
+          }
+          y += 375f
+          section++
+        }
+      }
+
+      TrackLayoutType.NEON_SLALOM -> {
+        // Sweeping staggered diagonal slalom gates with rhythmic apex guide pegs
+        var y = 480f
+        var gateIdx = 0
+        while (y < FINISH_LINE_Y - 290f) {
+          val fromLeft = gateIdx % 2 == 0
+          if (fromLeft) {
+            addBarrierSafe(52f, y, 520f, y + 165f)
+            addPegSafe(685f, y + 105f, 18f)
+            addPegSafe(840f, y + 190f, 19f)
+            addPegSafe(360f, y + 245f, 16f)
+          } else {
+            addBarrierSafe(948f, y, 480f, y + 165f)
+            addPegSafe(315f, y + 105f, 18f)
+            addPegSafe(160f, y + 190f, 19f)
+            addPegSafe(640f, y + 245f, 16f)
+          }
+          y += 340f
+          gateIdx++
+        }
+      }
+
+      TrackLayoutType.TWISTER_CANYON -> {
+        // Alternating canyon narrows and wide open rebound chambers
+        var y = 500f
+        var stage = 0
+        while (y < FINISH_LINE_Y - 320f) {
+          when (stage % 3) {
+            0 -> {
+              // Steep canyon walls guiding into wide 320px central throat
+              addBarrierSafe(52f, y, 340f, y + 185f)
+              addBarrierSafe(948f, y, 660f, y + 185f)
+              addPegSafe(500f, y + 230f, 20f)
+            }
+            1 -> {
+              // Open chamber with staggered rebound pillars
+              addPegSafe(230f, y + 35f, 21f)
+              addPegSafe(770f, y + 35f, 21f)
+              addPegSafe(385f, y + 150f, 17f)
+              addPegSafe(615f, y + 150f, 17f)
+            }
+            else -> {
+              // Off-center canyon kicker bars
+              val shiftLeft = (stage / 3) % 2 == 0
+              if (shiftLeft) {
+                addBarrierSafe(250f, y, 470f, y + 145f)
+                addPegSafe(740f, y + 95f, 21f)
+              } else {
+                addBarrierSafe(750f, y, 530f, y + 145f)
+                addPegSafe(260f, y + 95f, 21f)
+              }
+              addPegSafe(500f, y + 215f, 16f)
+            }
+          }
+          y += 330f
+          stage++
+        }
+      }
+
+      TrackLayoutType.METEOR_SHOWER -> {
+        // Diagonal falling meteor peg streaks paired with short shield deflector bars
+        var y = 470f
+        var wave = 0
+        while (y < FINISH_LINE_Y - 280f) {
+          val dir = if (wave % 2 == 0) 1f else -1f
+          val startX = if (wave % 2 == 0) 170f else 830f
+          for (stepIdx in 0 until 4) {
+            val px = startX + dir * stepIdx * 175f + (rng.nextFloat() - 0.5f) * 32f
+            val py = y + stepIdx * 62f + (rng.nextFloat() - 0.5f) * 16f
+            addPegSafe(px, py, 17f + (stepIdx % 2) * 4f)
+          }
+          if (wave % 3 == 1) {
+            val shieldX = 280f + rng.nextFloat() * 440f
+            addBarrierSafe(shieldX - 95f, y + 170f, shieldX + 95f, y + 225f)
+          }
+          y += 305f
+          wave++
+        }
+      }
     }
 
     // Place random Speed Boost Pads
@@ -249,6 +355,7 @@ object TrackGenerator {
         TrapType.SNAP_BOUNCE -> 48f + rng.nextFloat() * 10f
         TrapType.TRACK_SHIFT -> 52f + rng.nextFloat() * 8f
         TrapType.OIL_SLICK -> 72f + rng.nextFloat() * 10f
+        TrapType.COIN_BONUS -> 48f
       }
       val x = 160f + rng.nextFloat() * (TRACK_WORLD_WIDTH - 320f)
       val y = 760f + rng.nextFloat() * (FINISH_LINE_Y - 1250f)
@@ -256,7 +363,7 @@ object TrackGenerator {
       val clearOfTrap = traps.none { hypot(it.x - x, it.y - y) < it.radius + r + 200f }
       val clearOfBoost = boosts.none { hypot(it.x - x, it.y - y) < r + 85f }
       val clearOfBomb = bombs.none { hypot(it.x - x, it.y - y) < r + 80f }
-      val clearOfMarble = existingMarbles.none { !it.finished && hypot(it.x - x, it.y - y) < r + 120f }
+      val clearOfMarble = existingMarbles.none { !it.finished && !it.eliminated && hypot(it.x - x, it.y - y) < r + 120f }
       if (clearOfWheel && clearOfTrap && clearOfBoost && clearOfBomb && clearOfMarble) {
         if (trapType == TrapType.SNAP_BOUNCE) {
           pegs.removeAll { hypot(it.x - x, it.y - y) < r + it.radius + 32f }
@@ -269,6 +376,34 @@ object TrackGenerator {
           type = trapType,
           pulseOffset = rng.nextFloat() * 6.28f,
         )
+      }
+    }
+
+    // Mix in up to 10 random "+50 Coins" bonus pickups among the traps
+    val coinBonusTarget = rng.nextInt(6, 11) // 6..10 random pickups (never exceeding 10)
+    var coinPlaced = 0
+    var coinAttempts = 0
+    while (coinPlaced < coinBonusTarget && coinAttempts < 240) {
+      coinAttempts++
+      val r = 48f
+      val x = 140f + rng.nextFloat() * (TRACK_WORLD_WIDTH - 280f)
+      val y = 650f + rng.nextFloat() * (FINISH_LINE_Y - 1080f)
+      val clearOfWheel = spinningWheels.none { hypot(it.x - x, it.y - y) < it.radius + r + 70f }
+      val clearOfTrap = traps.none { hypot(it.x - x, it.y - y) < it.radius + r + 130f }
+      val clearOfBoost = boosts.none { hypot(it.x - x, it.y - y) < r + 80f }
+      val clearOfBomb = bombs.none { hypot(it.x - x, it.y - y) < r + 80f }
+      val clearOfPeg = pegs.none { hypot(it.x - x, it.y - y) < it.radius + r + 24f }
+      val clearOfMarble = existingMarbles.none { !it.finished && !it.eliminated && hypot(it.x - x, it.y - y) < r + 110f }
+      if (clearOfWheel && clearOfTrap && clearOfBoost && clearOfBomb && clearOfPeg && clearOfMarble) {
+        traps += TrapZone(
+          id = traps.size + 1,
+          x = x,
+          y = y,
+          radius = r,
+          type = TrapType.COIN_BONUS,
+          pulseOffset = rng.nextFloat() * 6.28f,
+        )
+        coinPlaced++
       }
     }
 
@@ -329,33 +464,52 @@ object TrackGenerator {
     }
 
     val scores = marbles.map { m ->
+      if (m.eliminated) return@map -99f
       val p = m.profile
       val trackAffinity = if (p.preferredTrack == track.layoutType) 0.42f else -0.05f
       // Evaluate hazards vs boosts in marble's lane corridor ahead
       val aheadBoosts = track.boostPads.count { b -> b.y > m.y && b.y < m.y + 2600f && abs(b.x - m.x) < 165f }
       val aheadBombs = track.bombs.count { b -> b.armed && b.y > m.y && b.y < m.y + 2600f && abs(b.x - m.x) < 150f }
-      val aheadTraps = track.traps.count { t -> t.y > m.y && t.y < m.y + 2600f && abs(t.x - m.x) < 155f }
+      val aheadTraps = track.traps.count { t ->
+        t.type != TrapType.COIN_BONUS && !t.consumed && t.y > m.y && t.y < m.y + 2600f && abs(t.x - m.x) < 155f
+      }
       val aheadWheels = track.spinningWheels.count { w -> w.y > m.y && w.y < m.y + 2600f && abs(w.x - m.x) < 180f }
-      val corridorScore = aheadBoosts * 0.14f -
+      val corridorScore = aheadBoosts * (0.14f * p.boostDurationFactor) -
         aheadBombs * (0.16f / p.bombResistFactor) -
-        aheadTraps * 0.08f -
+        aheadTraps * (0.08f / p.trapResistFactor) -
         aheadWheels * 0.05f
+      val perkBonus = (p.boostDurationFactor - 1f) * 0.35f +
+        (p.trapResistFactor - 1f) * 0.28f +
+        (p.pegBounceFactor - 1f) * 0.25f
+      val healthRatio = (m.health / m.maxHealth.coerceAtLeast(1f)).coerceIn(0f, 1f)
       val progressScore = if (isPreRace) {
         0f
       } else {
         val normalizedY = ((m.y - START_LINE_Y) / (FINISH_LINE_Y - START_LINE_Y)).coerceIn(0f, 1f)
-        normalizedY * 4.8f + (m.vy / 650f) * 0.55f + (if (m.boostTimer > 0f) 0.6f else 0f) - (if (m.stunTimer > 0f) 0.9f else 0f)
+        normalizedY * 4.8f + (m.vy / 650f) * 0.55f + (if (m.boostTimer > 0f) 0.6f else 0f) -
+          (if (m.stunTimer > 0f) 0.9f else 0f) - (1f - healthRatio) * 0.55f
       }
       val variance = (rng.nextFloat() - 0.5f) * (if (isPreRace) 0.95f else 0.18f)
-      val baseScore = (p.baseSpeedFactor - 1f) * 14f + trackAffinity + corridorScore + progressScore + variance
+      val baseScore = (p.baseSpeedFactor - 1f) * 14f + trackAffinity + corridorScore + perkBonus + progressScore + variance
       baseScore
     }
 
-    val maxScore = scores.maxOrNull() ?: 0f
-    val exps = scores.map { exp((it - maxScore).toDouble()).toFloat() }
+    val activeIndices = marbles.indices.filter { !marbles[it].eliminated }
+    val maxScore = activeIndices.maxOfOrNull { scores[it] } ?: 0f
+    val exps = marbles.indices.map { idx ->
+      if (marbles[idx].eliminated) 0f else exp((scores[idx] - maxScore).toDouble()).toFloat()
+    }
     val sumExp = exps.sum().coerceAtLeast(0.0001f)
 
     return marbles.mapIndexed { idx, m ->
+      if (m.eliminated) {
+        return@mapIndexed m.copy(
+          previousOddsMultiplier = m.oddsMultiplier,
+          oddsMultiplier = 0f,
+          winProbability = 0f,
+          oddsTrend = 0,
+        )
+      }
       val prob = (exps[idx] / sumExp).coerceIn(0.03f, 0.72f)
       // Arcade fair multiplier (slight house trim ~6% for crisp round numbers, 1.5x..18.0x)
       val rawOdds = (0.94f / prob).coerceIn(1.5f, 18.0f)

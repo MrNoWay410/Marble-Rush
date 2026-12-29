@@ -413,10 +413,10 @@ fun LiveStandingsStrip(
               )
               MarbleAvatarDot(marble = m, sizeDp = 12)
               Text(
-                text = "x${MarbleRushViewModel.formatOdds(m.oddsMultiplier)}",
+                text = if (m.eliminated) "OUT" else "x${MarbleRushViewModel.formatOdds(m.oddsMultiplier)}",
                 style = MaterialTheme.typography.labelSmall.copy(
                   fontFamily = JetBrainsMonoFamily,
-                  color = TextPrimary,
+                  color = if (m.eliminated) LossCoral else TextPrimary,
                 ),
               )
             }
@@ -464,14 +464,22 @@ fun LiveStandingsStrip(
       }
 
       // Pinned player bet status during race
+      val aliveCount = state.marbles.count { !it.eliminated }
       if (state.activeBet != null && betMarble != null) {
         val bet = state.activeBet
+        val hpPct = ((betMarble.health / betMarble.maxHealth.coerceAtLeast(1f)) * 100f).toInt().coerceIn(0, 100)
+        val hpColor = when {
+          betMarble.eliminated -> LossCoral
+          hpPct > 60 -> WinEmerald
+          hpPct > 30 -> BombAmber
+          else -> BombCrimson
+        }
         Row(
           modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(10.dp))
-            .background(GoldAccent.copy(alpha = 0.14f))
-            .border(1.dp, GoldAccent.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
+            .background((if (betMarble.eliminated) LossCoral else GoldAccent).copy(alpha = 0.14f))
+            .border(1.dp, (if (betMarble.eliminated) LossCoral else GoldAccent).copy(alpha = 0.45f), RoundedCornerShape(10.dp))
             .padding(horizontal = 8.dp, vertical = 4.dp),
           verticalAlignment = Alignment.CenterVertically,
           horizontalArrangement = Arrangement.SpaceBetween,
@@ -486,8 +494,11 @@ fun LiveStandingsStrip(
               style = MaterialTheme.typography.labelSmall.copy(color = GoldBright, fontWeight = FontWeight.Bold),
             )
             Text(
-              text = "· P${betMarble.rank}",
-              style = MaterialTheme.typography.labelSmall.copy(color = TextPrimary, fontWeight = FontWeight.Bold),
+              text = if (betMarble.eliminated) "· OUT" else "· P${betMarble.rank}",
+              style = MaterialTheme.typography.labelSmall.copy(
+                color = if (betMarble.eliminated) LossCoral else TextPrimary,
+                fontWeight = FontWeight.Bold,
+              ),
             )
           }
           Row(
@@ -495,20 +506,45 @@ fun LiveStandingsStrip(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
           ) {
             Text(
-              text = "${bet.stake} @ x${MarbleRushViewModel.formatOdds(bet.lockedOdds)}",
+              text = if (betMarble.eliminated) "ELIMINATED" else "HP $hpPct%",
               style = MaterialTheme.typography.labelSmall.copy(
                 fontFamily = JetBrainsMonoFamily,
-                color = TextPrimary,
+                color = hpColor,
+                fontWeight = FontWeight.Bold,
               ),
             )
             Text(
-              text = "LIVE x${MarbleRushViewModel.formatOdds(betMarble.oddsMultiplier)}",
+              text = if (betMarble.eliminated) "${aliveCount}/10" else "LIVE x${MarbleRushViewModel.formatOdds(betMarble.oddsMultiplier)}",
               style = MaterialTheme.typography.labelSmall.copy(
                 fontFamily = JetBrainsMonoFamily,
-                color = ElectricCyan,
+                color = if (betMarble.eliminated) TextSecondary else ElectricCyan,
               ),
             )
           }
+        }
+      } else if (aliveCount < state.marbles.size) {
+        Row(
+          modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(BombCrimson.copy(alpha = 0.14f))
+            .border(1.dp, BombCrimson.copy(alpha = 0.4f), RoundedCornerShape(10.dp))
+            .padding(horizontal = 8.dp, vertical = 4.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+          Text(
+            text = "SURVIVORS",
+            style = MaterialTheme.typography.labelSmall.copy(color = BombAmber, fontWeight = FontWeight.Bold),
+          )
+          Text(
+            text = "$aliveCount / ${state.marbles.size} ACTIVE",
+            style = MaterialTheme.typography.labelSmall.copy(
+              fontFamily = JetBrainsMonoFamily,
+              color = TextPrimary,
+              fontWeight = FontWeight.Bold,
+            ),
+          )
         }
       }
 

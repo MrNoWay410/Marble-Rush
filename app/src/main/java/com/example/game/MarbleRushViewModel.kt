@@ -452,7 +452,7 @@ class MarbleRushViewModel(application: Application) : AndroidViewModel(applicati
     val currentTrack = state.track ?: return
     if (state.coins < type.cost) return
 
-    val unfinished = state.marbles.filter { !it.finished }
+    val unfinished = state.marbles.filter { !it.finished && !it.eliminated }
     if (unfinished.isEmpty()) return
     val leader = unfinished.maxByOrNull { it.y } ?: return
     val targetY = (leader.y + 185f).coerceIn(START_LINE_Y + 120f, FINISH_LINE_Y - 120f)
@@ -517,7 +517,7 @@ class MarbleRushViewModel(application: Application) : AndroidViewModel(applicati
         val targetMarbleId = state.activeBet?.marbleId ?: state.selectedMarbleId
         val targetMarble = unfinished.firstOrNull { it.profile.id == targetMarbleId } ?: leader
         val boostedMarbles = state.marbles.map { m ->
-          if (m.profile.id == targetMarble.profile.id && !m.finished) {
+          if (m.profile.id == targetMarble.profile.id && !m.finished && !m.eliminated) {
             m.copy(
               boostTimer = maxOf(m.boostTimer, 2.6f),
               vy = maxOf(m.vy, 620f),
@@ -754,6 +754,7 @@ class MarbleRushViewModel(application: Application) : AndroidViewModel(applicati
     val nextGate = (state.gateOpenProgress + dt * 4.5f).coerceAtMost(1f)
     val nextElapsed = if (isRacing) state.raceElapsedSeconds + dt else state.raceElapsedSeconds
 
+    val playerMarbleId = state.activeBet?.marbleId ?: state.selectedMarbleId
     val result = MarblePhysicsEngine.step(
       dt = dt,
       raceTime = state.raceElapsedSeconds,
@@ -766,14 +767,23 @@ class MarbleRushViewModel(application: Application) : AndroidViewModel(applicati
       confettiInput = state.confetti,
       rng = raceRng,
       graphicsQuality = state.graphicsQuality,
+      playerMarbleId = playerMarbleId,
     )
 
     if (result.pegHits > 0) sound.playPegClink()
     if (result.boostHits > 0) sound.playBoost()
     if (result.bombHits > 0) sound.playBomb()
 
-    // Compute camera tracking the lead pack smoothly
-    val leadY = result.marbles.maxOfOrNull { it.y } ?: START_LINE_Y
+    val earnedBonusCoins = if (isRacing) result.bonusCoinsCollected else 0
+    if (earnedBonusCoins > 0) {
+      sound.playCoinTick()
+      showCoinBanner(earnedBonusCoins, "TRACK COIN BONUS!")
+    }
+
+    // Compute camera tracking the surviving lead pack smoothly
+    val leadY = result.marbles.filter { !it.eliminated }.maxOfOrNull { it.y }
+      ?: result.marbles.maxOfOrNull { it.y }
+      ?: START_LINE_Y
     val targetCameraY = (leadY - 620f).coerceIn(0f, TRACK_WORLD_LENGTH - 1500f)
     val smoothCamY = state.cameraY + (targetCameraY - state.cameraY) * (dt * 6.5f).coerceAtMost(1f)
 
@@ -849,7 +859,7 @@ class MarbleRushViewModel(application: Application) : AndroidViewModel(applicati
         }
       }
 
-      val newCoins = state.coins + payout
+      val newCoins = state.coins + earnedBonusCoins + payout
       val newStreak = if (wonBet) state.winStreak + 1 else if (didBet) 0 else state.winStreak
       val newBestWin = if (wonBet && payout > state.bestWin) payout else state.bestWin
       val newTotalRaces = state.totalRaces + 1
@@ -950,8 +960,9 @@ class MarbleRushViewModel(application: Application) : AndroidViewModel(applicati
       return
     }
 
-    _uiState.update {
-      it.copy(
+    _uiState.update { s ->
+      val updated = s.copy(
+        coins = s.coins + earnedBonusCoins,
         marbles = updatedMarbles,
         track = result.track,
         gateOpenProgress = nextGate,
@@ -969,6 +980,10 @@ class MarbleRushViewModel(application: Application) : AndroidViewModel(applicati
         oddsVersion = updatedOddsVersion,
         timeSeconds = nextTime,
       )
+      if (earnedBonusCoins > 0) {
+        persistCurrentState(updated)
+      }
+      updated
     }
   }
 
