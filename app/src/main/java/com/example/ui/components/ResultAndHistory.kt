@@ -520,7 +520,7 @@ fun RaceResultOverlay(
                 Icon(Icons.Rounded.Refresh, contentDescription = null, tint = WinEmerald, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(4.dp))
                 Text(
-                  text = "+500",
+                  text = "FLIP",
                   style = MaterialTheme.typography.labelLarge.copy(color = WinEmerald),
                   maxLines = 1,
                 )
@@ -1240,24 +1240,50 @@ fun RaceHistorySheet(
         }
       }
 
+      var nowMs by remember(state.lastBankrollResetMs) {
+        mutableStateOf(System.currentTimeMillis())
+      }
+      androidx.compose.runtime.LaunchedEffect(state.lastBankrollResetMs) {
+        while (true) {
+          nowMs = System.currentTimeMillis()
+          val left = (state.lastBankrollResetMs + com.example.game.BANKROLL_RESET_COOLDOWN_MS - nowMs).coerceAtLeast(0L)
+          if (left <= 0L) break
+          kotlinx.coroutines.delay(1000L)
+        }
+      }
+      val resetCooldownMs = (state.lastBankrollResetMs + com.example.game.BANKROLL_RESET_COOLDOWN_MS - nowMs).coerceAtLeast(0L)
+      val resetOnCooldown = resetCooldownMs > 0L
+
       Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
       ) {
         OutlinedButton(
           onClick = onResetBankroll,
-          border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.6f)),
+          border = BorderStroke(1.dp, (if (resetOnCooldown) ElectricCyan else GoldAccent).copy(alpha = 0.6f)),
           shape = RoundedCornerShape(12.dp),
           modifier = Modifier
             .weight(1f)
             .height(48.dp)
             .testTag("reset_bankroll_button"),
         ) {
-          Icon(Icons.Rounded.Refresh, contentDescription = null, tint = GoldAccent, modifier = Modifier.size(16.dp))
+          Icon(
+            imageVector = if (resetOnCooldown) Icons.Rounded.Timer else Icons.Rounded.Refresh,
+            contentDescription = null,
+            tint = if (resetOnCooldown) ElectricCyan else GoldAccent,
+            modifier = Modifier.size(16.dp),
+          )
           Spacer(Modifier.width(4.dp))
           Text(
-            text = stringResource(R.string.reset_bankroll),
-            style = MaterialTheme.typography.labelLarge.copy(fontSize = 11.sp, color = GoldAccent),
+            text = if (resetOnCooldown) {
+              stringResource(R.string.reset_cooldown_btn_fmt, formatResetCooldown(resetCooldownMs))
+            } else {
+              stringResource(R.string.reset_bankroll)
+            },
+            style = MaterialTheme.typography.labelLarge.copy(
+              fontSize = 11.sp,
+              color = if (resetOnCooldown) ElectricCyan else GoldAccent,
+            ),
             maxLines = 1,
           )
         }

@@ -51,6 +51,7 @@ import com.example.game.RacePhase
 import com.example.game.multiplayer.GameMode
 import com.example.ui.components.AboutDialog
 import com.example.ui.components.BettingPanel
+import com.example.ui.components.CoinFlipResetDialog
 import com.example.ui.components.CountdownOverlay
 import com.example.ui.components.LiveStandingsStrip
 import com.example.ui.components.LeaveMatchConfirmDialog
@@ -173,7 +174,8 @@ fun MarbleRushScreen(
 
   // BackHandler closes open modal dialogs/sheets first, or steps back through Multiplayer / Race / Menu
   BackHandler(
-    enabled = showLeaveMatchDialog ||
+    enabled = state.showCoinFlipResetDialog ||
+      showLeaveMatchDialog ||
       state.showHistorySheet ||
       state.showNicknameDialog ||
       state.showSettingsDialog ||
@@ -182,6 +184,7 @@ fun MarbleRushScreen(
       destination == AppDestination.MULTIPLAYER,
   ) {
     when {
+      state.showCoinFlipResetDialog -> viewModel.dismissCoinFlipResetDialog()
       showLeaveMatchDialog -> showLeaveMatchDialog = false
       showAboutDialog -> showAboutDialog = false
       state.showSettingsDialog -> viewModel.setSettingsDialogVisible(false)
@@ -534,6 +537,14 @@ fun MarbleRushScreen(
           viewModel.forfeitAndReturnToMenu()
           setDestination(AppDestination.MENU)
         },
+      )
+    }
+
+    if (state.showCoinFlipResetDialog) {
+      CoinFlipResetDialog(
+        lastResetMs = state.lastBankrollResetMs,
+        onFlipRequested = { viewModel.performCoinFlipBankrollReset() },
+        onDismiss = { viewModel.dismissCoinFlipResetDialog() },
       )
     }
   }

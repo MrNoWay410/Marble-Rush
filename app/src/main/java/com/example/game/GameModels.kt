@@ -14,6 +14,9 @@ const val FINISH_LINE_Y = 14650f
 const val MARBLE_RADIUS = 24f
 const val STARTING_COINS = 1000
 const val REFILL_COINS = 500
+const val RESET_COIN_HIGH = 500
+const val RESET_COIN_LOW = 100
+const val BANKROLL_RESET_COOLDOWN_MS = 10L * 60L * 1000L
 
 enum class GraphicsQuality(
   val label: String,
@@ -379,6 +382,8 @@ data class GameUiState(
   val showHistorySheet: Boolean = false,
   val showNicknameDialog: Boolean = false,
   val showSettingsDialog: Boolean = false,
+  val showCoinFlipResetDialog: Boolean = false,
+  val lastBankrollResetMs: Long = 0L,
   val graphicsQuality: GraphicsQuality = GraphicsQuality.HIGH,
   val maxDisplayHz: Int = 120,
   val signedInUserId: String? = null,

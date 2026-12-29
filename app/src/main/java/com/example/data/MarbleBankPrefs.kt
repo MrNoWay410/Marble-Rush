@@ -20,6 +20,7 @@ data class SavedBankSnapshot(
   val graphicsQuality: GraphicsQuality,
   val raceNumber: Int,
   val history: List<RaceResult>,
+  val lastBankrollResetMs: Long = 0L,
 )
 
 class MarbleBankPrefs(context: Context) {
@@ -97,6 +98,7 @@ class MarbleBankPrefs(context: Context) {
       graphicsQuality = savedQuality,
       raceNumber = prefs.getInt(KEY_RACE_NUMBER, 1),
       history = parsedHistory,
+      lastBankrollResetMs = prefs.getLong(KEY_LAST_RESET_MS, 0L),
     )
   }
 
@@ -155,6 +157,7 @@ class MarbleBankPrefs(context: Context) {
       .putString(KEY_GRAPHICS_QUALITY, snapshot.graphicsQuality.name)
       .putInt(KEY_RACE_NUMBER, snapshot.raceNumber)
       .putString(KEY_HISTORY, histArr.toString())
+      .putLong(KEY_LAST_RESET_MS, snapshot.lastBankrollResetMs)
       .apply()
   }
 
@@ -171,6 +174,7 @@ class MarbleBankPrefs(context: Context) {
     const val KEY_GRAPHICS_QUALITY = "graphics_quality"
     const val KEY_RACE_NUMBER = "race_number"
     const val KEY_HISTORY = "history_json"
+    const val KEY_LAST_RESET_MS = "last_bankroll_reset_ms"
     const val MAX_HISTORY = 25
     const val MAX_RECORDS = 20
   }

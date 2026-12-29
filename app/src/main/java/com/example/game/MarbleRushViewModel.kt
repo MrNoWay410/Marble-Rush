@@ -88,6 +88,7 @@ class MarbleRushViewModel(application: Application) : AndroidViewModel(applicati
       track = initialTrack,
       shiftCountdownSeconds = PRE_RACE_SHIFT_INTERVAL_SEC,
       history = saved.history,
+      lastBankrollResetMs = saved.lastBankrollResetMs,
     )
     startPreRaceShiftTimer()
   }
@@ -106,6 +107,7 @@ class MarbleRushViewModel(application: Application) : AndroidViewModel(applicati
         graphicsQuality = state.graphicsQuality,
         raceNumber = state.raceNumber,
         history = state.history,
+        lastBankrollResetMs = state.lastBankrollResetMs,
       )
     )
   }
@@ -384,35 +386,61 @@ class MarbleRushViewModel(application: Application) : AndroidViewModel(applicati
     setStake(_uiState.value.coins)
   }
 
-  fun refillCoins() {
-    sound.playWinFanfare()
+  fun remainingResetCooldownMs(nowMs: Long = System.currentTimeMillis()): Long {
+    val last = _uiState.value.lastBankrollResetMs
+    if (last <= 0L) return 0L
+    return (last + BANKROLL_RESET_COOLDOWN_MS - nowMs).coerceAtLeast(0L)
+  }
+
+  fun openCoinFlipResetDialog() {
+    sound.playChipSelect()
+    _uiState.update { it.copy(showCoinFlipResetDialog = true) }
+  }
+
+  fun dismissCoinFlipResetDialog() {
+    _uiState.update { it.copy(showCoinFlipResetDialog = false) }
+  }
+
+  /**
+   * Flips a fair 50/50 coin to reset the bankroll to either 500 or 100 coins.
+   * Enforces a strict 10-minute persisted cooldown between resets.
+   * Returns the awarded coin amount (500 or 100), or null if still on cooldown.
+   */
+  fun performCoinFlipBankrollReset(): Int? {
+    val now = System.currentTimeMillis()
+    if (remainingResetCooldownMs(now) > 0L) {
+      return null
+    }
+    val awardedCoins = if (rng.nextBoolean()) RESET_COIN_HIGH else RESET_COIN_LOW
+    if (awardedCoins == RESET_COIN_HIGH) {
+      sound.playWinFanfare()
+    } else {
+      sound.playChipSelect()
+    }
     _uiState.update { state ->
-      val newCoins = state.coins + REFILL_COINS
-      val newStake = if (state.stakeAmount == 0) 100.coerceAtMost(newCoins) else state.stakeAmount
       val updated = state.copy(
-        coins = newCoins,
-        stakeAmount = newStake,
+        coins = awardedCoins,
+        winStreak = 0,
+        stakeAmount = 100.coerceAtMost(awardedCoins),
+        lastBankrollResetMs = now,
       )
       persistCurrentState(updated)
       updated
     }
-    showCoinBanner(REFILL_COINS, "BONUS REFILL")
+    showCoinBanner(
+      awardedCoins,
+      if (awardedCoins == RESET_COIN_HIGH) "COIN FLIP: 500!" else "COIN FLIP: 100!",
+    )
     pushCurrentStateToCloud()
+    return awardedCoins
+  }
+
+  fun refillCoins() {
+    openCoinFlipResetDialog()
   }
 
   fun resetBankroll() {
-    sound.playChipSelect()
-    _uiState.update { state ->
-      val updated = state.copy(
-        coins = STARTING_COINS,
-        winStreak = 0,
-        stakeAmount = 100,
-      )
-      persistCurrentState(updated)
-      updated
-    }
-    showCoinBanner(STARTING_COINS, "BANKROLL RESET")
-    pushCurrentStateToCloud()
+    openCoinFlipResetDialog()
   }
 
   fun clearHistory() {
