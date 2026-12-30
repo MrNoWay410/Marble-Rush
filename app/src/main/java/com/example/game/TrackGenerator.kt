@@ -379,17 +379,17 @@ object TrackGenerator {
       }
     }
 
-    // Mix in up to 10 random "+50 Coins" bonus pickups among the traps
-    val coinBonusTarget = rng.nextInt(6, 11) // 6..10 random pickups (never exceeding 10)
+    // Mix in up to 15 random "+50 Coins" bonus pickups among the traps
+    val coinBonusTarget = rng.nextInt(10, 16) // 10..15 random pickups (never exceeding 15)
     var coinPlaced = 0
     var coinAttempts = 0
-    while (coinPlaced < coinBonusTarget && coinAttempts < 240) {
+    while (coinPlaced < coinBonusTarget && coinAttempts < 420) {
       coinAttempts++
       val r = 48f
       val x = 140f + rng.nextFloat() * (TRACK_WORLD_WIDTH - 280f)
       val y = 650f + rng.nextFloat() * (FINISH_LINE_Y - 1080f)
       val clearOfWheel = spinningWheels.none { hypot(it.x - x, it.y - y) < it.radius + r + 70f }
-      val clearOfTrap = traps.none { hypot(it.x - x, it.y - y) < it.radius + r + 130f }
+      val clearOfTrap = traps.none { hypot(it.x - x, it.y - y) < it.radius + r + 90f }
       val clearOfBoost = boosts.none { hypot(it.x - x, it.y - y) < r + 80f }
       val clearOfBomb = bombs.none { hypot(it.x - x, it.y - y) < r + 80f }
       val clearOfPeg = pegs.none { hypot(it.x - x, it.y - y) < it.radius + r + 24f }

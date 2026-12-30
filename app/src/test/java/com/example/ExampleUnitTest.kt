@@ -19,13 +19,13 @@ import kotlin.random.Random
  */
 class ExampleUnitTest {
   @Test
-  fun tracksMixUpToTenCoinBonusPickupsWithTraps() {
+  fun tracksMixUpToFifteenCoinBonusPickupsWithTraps() {
     val rng = Random(42L)
     TrackLayoutType.entries.forEach { layout ->
       val track = TrackGenerator.generateTrack(layout, seed = rng.nextLong())
       val coinPickups = track.traps.count { it.type == TrapType.COIN_BONUS }
       val standardTraps = track.traps.count { it.type != TrapType.COIN_BONUS }
-      assertTrue("Expected 1..10 coin pickups on $layout, got $coinPickups", coinPickups in 1..10)
+      assertTrue("Expected 1..15 coin pickups on $layout, got $coinPickups", coinPickups in 1..15)
       assertTrue("Expected standard traps on $layout", standardTraps > 0)
     }
   }
@@ -174,5 +174,70 @@ class ExampleUnitTest {
     val outMarble = result.marbles.first()
     assertTrue("Marble stuck in trap > 10s must be eliminated", outMarble.eliminated)
     assertEquals(0f, outMarble.health, 0.01f)
+  }
+
+  @Test
+  fun rivalMarbleConsumesPlusFiftyCoinWithoutAwardingPlayer() {
+    val playerProfile = MARBLE_ROSTER[0]
+    val rivalProfile = MARBLE_ROSTER[1]
+    val rivalMarble = MarbleState(profile = rivalProfile, x = 400f, y = 900f)
+    val track = TrackData(
+      layoutType = TrackLayoutType.PINBALL_PEGS,
+      pegs = emptyList(),
+      barriers = emptyList(),
+      boostPads = emptyList(),
+      bombs = emptyList(),
+      traps = listOf(TrapZone(id = 1, x = 400f, y = 900f, radius = 48f, type = TrapType.COIN_BONUS)),
+      seed = 1L,
+    )
+
+    val step1 = MarblePhysicsEngine.step(
+      dt = 0.016f,
+      raceTime = 1f,
+      isRacing = true,
+      marblesInput = listOf(rivalMarble),
+      trackInput = track,
+      particlesInput = emptyList(),
+      shockwavesInput = emptyList(),
+      calloutsInput = emptyList(),
+      confettiInput = emptyList(),
+      rng = Random(7L),
+      playerMarbleId = playerProfile.id,
+    )
+    assertTrue("Coin pickup must disappear when grabbed by rival marble", step1.track.traps.first().consumed)
+    assertEquals(0, step1.bonusCoinsCollected)
+  }
+
+  @Test
+  fun soleSurvivingMarbleAutomaticallyWins() {
+    val m1 = MarbleState(profile = MARBLE_ROSTER[0], x = 250f, y = 1200f, eliminated = true, health = 0f)
+    val m2 = MarbleState(profile = MARBLE_ROSTER[1], x = 500f, y = 1100f, eliminated = false, health = 80f)
+    val m3 = MarbleState(profile = MARBLE_ROSTER[2], x = 750f, y = 1300f, eliminated = true, health = 0f)
+    val emptyTrack = TrackData(
+      layoutType = TrackLayoutType.PINBALL_PEGS,
+      pegs = emptyList(),
+      barriers = emptyList(),
+      boostPads = emptyList(),
+      bombs = emptyList(),
+      seed = 1L,
+    )
+
+    val result = MarblePhysicsEngine.step(
+      dt = 0.016f,
+      raceTime = 12.5f,
+      isRacing = true,
+      marblesInput = listOf(m1, m2, m3),
+      trackInput = emptyTrack,
+      particlesInput = emptyList(),
+      shockwavesInput = emptyList(),
+      calloutsInput = emptyList(),
+      confettiInput = emptyList(),
+      rng = Random(9L),
+    )
+
+    assertEquals(m2.profile.id, result.winnerMarbleId)
+    val winnerState = result.marbles.first { it.profile.id == m2.profile.id }
+    assertTrue("Sole surviving marble should be marked finished", winnerState.finished)
+    assertEquals(1, winnerState.rank)
   }
 }

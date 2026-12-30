@@ -677,12 +677,10 @@ object MarblePhysicsEngine {
                 }
               }
               TrapType.COIN_BONUS -> {
-                val isPlayerMarble = playerMarbleId == null || m.profile.id == playerMarbleId
-                if (isPlayerMarble && !trap.consumed && dist < trap.radius + m.radius * 0.45f) {
+                if (!trap.consumed && dist < trap.radius + m.radius * 0.45f) {
+                  val isPlayerMarble = playerMarbleId == null || m.profile.id == playerMarbleId
                   trap = trap.copy(consumed = true, triggerFlash = 1f)
                   traps[trIdx] = trap
-                  bonusCoinsCollected += COIN_PICKUP_BONUS
-                  boostHits++
                   shockwaves += Shockwave(trap.x, trap.y, 14f, trap.radius * 2.1f, 0.48f, 0.48f, GoldAccent)
                   spawnSparks(
                     particles,
@@ -694,9 +692,16 @@ object MarblePhysicsEngine {
                     upwardBoost = true,
                     maxParticles = (180 * graphicsQuality.particleMultiplier).toInt(),
                   )
-                  if (callouts.size < 10) {
-                    callouts += FloatingCallout(nextCalloutId++, "+50 COINS!", m.x, m.y - 38f, 1.0f, 1.0f, GoldAccent)
+                  if (isPlayerMarble) {
+                    bonusCoinsCollected += COIN_PICKUP_BONUS
+                    boostHits++
+                    if (callouts.size < 10) {
+                      callouts += FloatingCallout(nextCalloutId++, "+50 COINS!", m.x, m.y - 38f, 1.0f, 1.0f, GoldAccent)
+                    }
+                  } else if (callouts.size < 10) {
+                    callouts += FloatingCallout(nextCalloutId++, "#${m.profile.id} GRABBED!", m.x, m.y - 38f, 0.85f, 0.85f, BombAmber)
                   }
+                  break
                 }
               }
             }
@@ -742,14 +747,28 @@ object MarblePhysicsEngine {
         }
       }
 
-      // Check strictly 1 winner (lowest exact interpolated finishTime, or furthest marble if all eliminated!)
+      // Check strictly 1 winner (finish line, sole survivor in multi-marble race, or furthest if all eliminated)
       if (!hadWinnerAlready) {
         val newlyFinished = marbles.filter { it.finished }.minByOrNull { it.finishTime }
+        val survivors = marbles.filter { !it.eliminated }
         if (newlyFinished != null) {
           firstWinnerId = newlyFinished.profile.id
           shakeAdded = max(shakeAdded, 10f)
           spawnScreenConfetti(confetti, rng, graphicsQuality.confettiCount)
           shockwaves += Shockwave(newlyFinished.x, FINISH_LINE_Y, 20f, 220f, 0.7f, 0.7f, GoldAccent)
+        } else if (marbles.size > 1 && survivors.size == 1 && marbles.any { it.eliminated }) {
+          val soleSurvivor = survivors.first()
+          firstWinnerId = soleSurvivor.profile.id
+          val idx = marbles.indexOfFirst { it.profile.id == soleSurvivor.profile.id }
+          if (idx >= 0) {
+            marbles[idx] = marbles[idx].copy(finished = true, finishTime = raceTime)
+          }
+          shakeAdded = max(shakeAdded, 10f)
+          spawnScreenConfetti(confetti, rng, graphicsQuality.confettiCount)
+          shockwaves += Shockwave(soleSurvivor.x, soleSurvivor.y, 20f, 220f, 0.7f, 0.7f, GoldAccent)
+          if (callouts.size < 10) {
+            callouts += FloatingCallout(nextCalloutId++, "#${soleSurvivor.profile.id} LAST STAND!", soleSurvivor.x, soleSurvivor.y - 46f, 1.25f, 1.25f, GoldAccent)
+          }
         } else if (marbles.isNotEmpty() && marbles.all { it.eliminated }) {
           val lastStanding = marbles.maxByOrNull { it.y }
           if (lastStanding != null) {
