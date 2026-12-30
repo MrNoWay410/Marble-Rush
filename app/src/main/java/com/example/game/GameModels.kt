@@ -349,6 +349,7 @@ data class MarbleState(
   val health: Float = 100f,
   val maxHealth: Float = 100f,
   val eliminated: Boolean = false,
+  val trapStuckTimer: Float = 0f,
   val rank: Int = profile.id,
   val oddsMultiplier: Float = 9.0f,
   val previousOddsMultiplier: Float = 9.0f,

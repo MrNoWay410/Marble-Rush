@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -130,7 +131,7 @@ fun TrackCanvas(
     Modifier
   }
 
-  Canvas(modifier = modifier.fillMaxSize().then(tapModifier)) {
+  Canvas(modifier = modifier.fillMaxSize().clipToBounds().then(tapModifier)) {
     val track = state.track ?: return@Canvas
     val railReservePx = 32f
     val trackViewWidth = (size.width - railReservePx).coerceAtLeast(120f)

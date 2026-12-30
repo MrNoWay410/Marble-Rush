@@ -32,6 +32,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -39,6 +40,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -317,7 +319,8 @@ fun MarbleRushScreen(
           Box(
             modifier = Modifier
               .weight(1.3f)
-              .fillMaxHeight(),
+              .fillMaxHeight()
+              .clipToBounds(),
           ) {
             TrackCanvas(
               state = state,
@@ -412,12 +415,14 @@ fun MarbleRushScreen(
             },
             onEditNickname = { viewModel.setNicknameDialogVisible(true) },
             onBackToMenu = requestReturnToMenu,
+            modifier = Modifier.zIndex(2f),
           )
 
           AnimatedVisibility(
             visible = state.phase == RacePhase.RACING || state.phase == RacePhase.COUNTDOWN,
             enter = expandVertically() + fadeIn(),
             exit = shrinkVertically() + fadeOut(),
+            modifier = Modifier.zIndex(2f),
           ) {
             Column {
               LiveStandingsStrip(state = state)
@@ -428,7 +433,9 @@ fun MarbleRushScreen(
           Box(
             modifier = Modifier
               .fillMaxWidth()
-              .weight(1f),
+              .weight(1f)
+              .clipToBounds()
+              .zIndex(0f),
           ) {
             TrackCanvas(
               state = state,
@@ -477,6 +484,7 @@ fun MarbleRushScreen(
             visible = state.phase == RacePhase.RACING && !isMultiplayerRace,
             enter = expandVertically(expandFrom = Alignment.Bottom) + fadeIn(),
             exit = shrinkVertically(shrinkTowards = Alignment.Bottom) + fadeOut(),
+            modifier = Modifier.zIndex(2f),
           ) {
             SabotageBar(
               currentCoins = state.coins,

@@ -487,11 +487,15 @@ fun LiveStandingsStrip(
           Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.weight(1f),
           ) {
             MarbleAvatarDot(marble = betMarble, sizeDp = 16)
             Text(
               text = stringResource(R.string.marble_locked_fmt, betMarble.profile.id, betMarble.profile.shortName),
               style = MaterialTheme.typography.labelSmall.copy(color = GoldBright, fontWeight = FontWeight.Bold),
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+              modifier = Modifier.weight(1f, fill = false),
             )
             Text(
               text = if (betMarble.eliminated) "· OUT" else "· P${betMarble.rank}",
@@ -499,8 +503,10 @@ fun LiveStandingsStrip(
                 color = if (betMarble.eliminated) LossCoral else TextPrimary,
                 fontWeight = FontWeight.Bold,
               ),
+              maxLines = 1,
             )
           }
+          Spacer(Modifier.width(8.dp))
           Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),

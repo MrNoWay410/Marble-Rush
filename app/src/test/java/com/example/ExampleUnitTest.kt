@@ -123,4 +123,56 @@ class ExampleUnitTest {
     )
     assertEquals(0, step2.bonusCoinsCollected)
   }
+
+  @Test
+  fun trapStuckForOverTenSecondsEliminatesMarble() {
+    val profile = MARBLE_ROSTER[3]
+    val trappedMarble = MarbleState(
+      profile = profile,
+      x = 500f,
+      y = 1500f,
+      trapStuckTimer = 9.95f,
+    )
+    val track = TrackData(
+      layoutType = TrackLayoutType.PINBALL_PEGS,
+      pegs = emptyList(),
+      barriers = emptyList(),
+      boostPads = emptyList(),
+      bombs = emptyList(),
+      traps = listOf(TrapZone(id = 1, x = 500f, y = 1500f, radius = 72f, type = TrapType.SLOW_FIELD)),
+      seed = 1L,
+    )
+
+    var result = MarblePhysicsEngine.step(
+      dt = 0.04f,
+      raceTime = 11f,
+      isRacing = true,
+      marblesInput = listOf(trappedMarble),
+      trackInput = track,
+      particlesInput = emptyList(),
+      shockwavesInput = emptyList(),
+      calloutsInput = emptyList(),
+      confettiInput = emptyList(),
+      rng = Random(5L),
+    )
+    // After 0.04s -> 9.99s (still alive)
+    assertFalse(result.marbles.first().eliminated)
+
+    // Step another 0.04s -> 10.03s (> 10s, eliminated!)
+    result = MarblePhysicsEngine.step(
+      dt = 0.04f,
+      raceTime = 11.04f,
+      isRacing = true,
+      marblesInput = result.marbles,
+      trackInput = result.track,
+      particlesInput = result.particles,
+      shockwavesInput = result.shockwaves,
+      calloutsInput = result.callouts,
+      confettiInput = result.confetti,
+      rng = Random(5L),
+    )
+    val outMarble = result.marbles.first()
+    assertTrue("Marble stuck in trap > 10s must be eliminated", outMarble.eliminated)
+    assertEquals(0f, outMarble.health, 0.01f)
+  }
 }

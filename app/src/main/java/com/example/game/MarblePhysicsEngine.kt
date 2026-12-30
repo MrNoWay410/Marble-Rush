@@ -702,6 +702,44 @@ object MarblePhysicsEngine {
             }
           }
         }
+
+        // 8. Eliminate marbles stuck inside any hazard trap for more than 10 seconds
+        for (i in marbles.indices) {
+          val m = marbles[i]
+          if (m.finished || m.eliminated) continue
+          val inHazardTrap = traps.any { t ->
+            !t.consumed &&
+              t.type != TrapType.COIN_BONUS &&
+              hypot(m.x - t.x, m.y - t.y) < t.radius + m.radius * 0.6f
+          }
+          if (inHazardTrap) {
+            val nextStuck = m.trapStuckTimer + subDt
+            if (nextStuck > 10f) {
+              eliminatedCount++
+              bombHits++
+              shockwaves += Shockwave(m.x, m.y, 12f, 130f, 0.55f, 0.55f, BombCrimson)
+              spawnExplosion(particles, m.x, m.y, rng, graphicsQuality.particleMultiplier * 0.7f)
+              if (callouts.size < 10) {
+                callouts += FloatingCallout(nextCalloutId++, "#${m.profile.id} TRAPPED!", m.x, m.y - 52f, 1.15f, 1.15f, BombCrimson)
+              }
+              marbles[i] = m.copy(
+                vx = 0f,
+                vy = 0f,
+                health = 0f,
+                eliminated = true,
+                trapStuckTimer = nextStuck,
+                stunTimer = 0f,
+                hitFlashTimer = 0.7f,
+                boostTimer = 0f,
+                trail = emptyList(),
+              )
+            } else {
+              marbles[i] = m.copy(trapStuckTimer = nextStuck)
+            }
+          } else if (m.trapStuckTimer > 0f) {
+            marbles[i] = m.copy(trapStuckTimer = (m.trapStuckTimer - subDt * 2.5f).coerceAtLeast(0f))
+          }
+        }
       }
 
       // Check strictly 1 winner (lowest exact interpolated finishTime, or furthest marble if all eliminated!)
